@@ -46,6 +46,12 @@ export default async function InterviewDetail({ params }: { params: Promise<{ id
             <p className="muted small" style={{ marginTop: 0 }}>
               {role?.title}
               {interview.candidate_email && <> · {interview.candidate_email}</>}
+              {interview.resume_filename && (
+                <>
+                  {" · "}
+                  <a href={`/api/admin/interviews/${interview.id}/resume`} target="_blank" rel="noreferrer">Resume</a>
+                </>
+              )}
               {interview.completed_at && <> · Finished {formatDate(interview.completed_at)}</>}
               {duration && <> · {duration} min</>}
               {done && <> · {answers} answers</>}

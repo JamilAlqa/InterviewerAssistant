@@ -5,6 +5,11 @@ export type Role = {
   title: string;
   description: string;
   criteria: Criterion[];
+  /** Full pasted job description, for roles created from one. */
+  job_description: string | null;
+  company: string | null;
+  /** Token for the job's shareable link /apply/[share_token]. */
+  share_token: string | null;
   created_at: string;
 };
 
@@ -20,6 +25,9 @@ export type Interview = {
   created_at: string;
   started_at: string | null;
   completed_at: string | null;
+  /** Plain text extracted from the candidate's uploaded resume. */
+  resume_text: string | null;
+  resume_filename: string | null;
 };
 
 export type Speaker = "interviewer" | "candidate";
