@@ -32,3 +32,44 @@ export type TranscriptMessage = {
   text: string;
   created_at: string;
 };
+
+// ---------- Scorecards (recruiter dashboard) ----------
+
+export type Recommendation = "strong_yes" | "yes" | "maybe" | "no" | "insufficient";
+
+export type CriterionScore = {
+  name: string;
+  /** 1 to 5, or null when the interview didn't give enough evidence. */
+  score: number | null;
+  evidence: string;
+  /** Transcript message numbers (messages.seq) the evidence comes from. */
+  refs: number[];
+};
+
+export type EvaluationStatus = "generating" | "ready" | "failed";
+
+export type Evaluation = {
+  interview_id: string;
+  status: EvaluationStatus;
+  recommendation: Recommendation | null;
+  /** Average of the scored criteria, 1 to 5. Null when nothing could be scored. */
+  overall_score: number | null;
+  summary: string;
+  criteria: CriterionScore[];
+  strengths: string[];
+  concerns: string[];
+  follow_ups: string[];
+  error: string | null;
+  model: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type Decision = "advance" | "hold" | "reject";
+
+export type Review = {
+  interview_id: string;
+  decision: Decision | null;
+  notes: string;
+  updated_at: string;
+};
