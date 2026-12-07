@@ -46,6 +46,14 @@ function open(): DatabaseSync {
     );
   `);
 
+  // Columns added after the first version.
+  addColumn(db, "roles", "job_description", "TEXT");
+  addColumn(db, "roles", "company", "TEXT");
+  addColumn(db, "roles", "share_token", "TEXT");
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS roles_share_token ON roles(share_token)");
+  addColumn(db, "interviews", "resume_text", "TEXT");
+  addColumn(db, "interviews", "resume_filename", "TEXT");
+
   const count = db.prepare("SELECT COUNT(*) AS n FROM roles").get() as { n: number };
   if (count.n === 0) {
     const insert = db.prepare("INSERT INTO roles (id, title, description, criteria, created_at) VALUES (?, ?, ?, ?, ?)");
@@ -54,6 +62,11 @@ function open(): DatabaseSync {
     }
   }
   return db;
+}
+
+function addColumn(db: DatabaseSync, table: string, column: string, type: string) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+  if (!cols.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
 }
 
 // Reuse one connection across hot reloads in dev.
@@ -75,6 +88,9 @@ function toRole(r: Row): Role {
     title: String(r.title),
     description: String(r.description),
     criteria: JSON.parse(String(r.criteria)) as Criterion[],
+    job_description: r.job_description == null ? null : String(r.job_description),
+    company: r.company == null ? null : String(r.company),
+    share_token: r.share_token == null ? null : String(r.share_token),
     created_at: String(r.created_at),
   };
 }
@@ -90,6 +106,8 @@ function toInterview(r: Row): Interview {
     created_at: String(r.created_at),
     started_at: r.started_at == null ? null : String(r.started_at),
     completed_at: r.completed_at == null ? null : String(r.completed_at),
+    resume_text: r.resume_text == null ? null : String(r.resume_text),
+    resume_filename: r.resume_filename == null ? null : String(r.resume_filename),
   };
 }
 
@@ -115,19 +133,46 @@ export function getRole(id: string): Role | null {
   return r ? toRole(r) : null;
 }
 
-export function createRole(input: { title: string; description: string; criteria: Criterion[] }): Role {
+export function createRole(input: {
+  title: string;
+  description: string;
+  criteria: Criterion[];
+  jobDescription?: string | null;
+  company?: string | null;
+}): Role {
   const id = randomUUID();
   db()
-    .prepare("INSERT INTO roles (id, title, description, criteria, created_at) VALUES (?, ?, ?, ?, ?)")
-    .run(id, input.title, input.description, JSON.stringify(input.criteria), now());
+    .prepare(
+      "INSERT INTO roles (id, title, description, criteria, job_description, company, share_token, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .run(id, input.title, input.description, JSON.stringify(input.criteria), input.jobDescription || null, input.company || null, newToken(), now());
   return getRole(id)!;
+}
+
+function newToken() {
+  return randomBytes(18).toString("base64url");
+}
+
+export function getRoleByShareToken(token: string): Role | null {
+  const r = db().prepare("SELECT * FROM roles WHERE share_token = ?").get(token) as Row | undefined;
+  return r ? toRole(r) : null;
+}
+
+/** Returns the role's shareable job link token, creating one for roles made before links existed. */
+export function ensureShareToken(roleId: string): string {
+  const role = getRole(roleId);
+  if (!role) throw new Error("Role not found");
+  if (role.share_token) return role.share_token;
+  const token = newToken();
+  db().prepare("UPDATE roles SET share_token = ? WHERE id = ?").run(token, roleId);
+  return token;
 }
 
 // ---------- Interviews ----------
 
 export function createInterview(input: { roleId: string; candidateName: string; candidateEmail?: string | null }): Interview {
   const id = randomUUID();
-  const token = randomBytes(18).toString("base64url");
+  const token = newToken();
   db()
     .prepare(
       "INSERT INTO interviews (id, role_id, token, candidate_name, candidate_email, status, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)",
@@ -181,4 +226,10 @@ export function appendMessage(interviewId: string, speaker: Speaker, text: strin
     .prepare("INSERT INTO messages (interview_id, seq, speaker, text, created_at) VALUES (?, ?, ?, ?, ?)")
     .run(interviewId, next.seq, speaker, text, now());
   return toMessage(d.prepare("SELECT * FROM messages WHERE id = ?").get(info.lastInsertRowid) as Row);
+}
+
+// ---------- Resumes ----------
+
+export function setResume(interviewId: string, filename: string, text: string) {
+  db().prepare("UPDATE interviews SET resume_filename = ?, resume_text = ? WHERE id = ?").run(filename, text, interviewId);
 }

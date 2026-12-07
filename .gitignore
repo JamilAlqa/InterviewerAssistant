@@ -229,3 +229,4 @@ next-env.d.ts
 # Local database
 data/*.db
 data/*.db-*
+data/resumes/

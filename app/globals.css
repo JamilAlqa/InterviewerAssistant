@@ -52,14 +52,51 @@ th { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color
 .bubble.candidate { background: #f1f3f5; align-self: flex-end; }
 .bubble .who { display: block; font-size: 0.75rem; font-weight: 700; color: var(--muted); margin-bottom: 2px; }
 
-/* Candidate interview room */
-.room { max-width: 720px; margin: 0 auto; padding: 32px 20px 64px; }
-.orb { width: 120px; height: 120px; border-radius: 50%; margin: 12px auto 20px; background: radial-gradient(circle at 35% 35%, #91a7ff, #3b5bdb); transition: transform 0.3s; }
-.orb.speaking { animation: pulse 1s ease-in-out infinite; }
-.orb.listening { background: radial-gradient(circle at 35% 35%, #8ce99a, #2b8a3e); animation: pulse 1.6s ease-in-out infinite; }
-.orb.thinking { background: radial-gradient(circle at 35% 35%, #ced4da, #868e96); animation: pulse 2.2s ease-in-out infinite; }
-@keyframes pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.07); } }
-.status { text-align: center; font-weight: 600; min-height: 1.5em; }
-.question { font-size: 1.2rem; text-align: center; margin: 12px 0 20px; }
-.live { min-height: 80px; background: #fff; border: 1px dashed var(--border); border-radius: 10px; padding: 12px; margin-bottom: 12px; white-space: pre-wrap; }
+/* ---------- Candidate pages (apply + interview room) ---------- */
+.stage {
+  min-height: 100vh;
+  color: #e9ecf5;
+  background: radial-gradient(1200px 600px at 50% -10%, #2a3a7a 0%, #141a33 45%, #0b0e1c 100%);
+  display: flex; flex-direction: column;
+}
+.stage a { color: #9fb4ff; }
+.stage-header { padding: 20px 28px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.stage-header .job { font-weight: 600; letter-spacing: 0.01em; }
+.stage-header .job .company { color: #9aa3c7; font-weight: 500; }
+.stage-main { flex: 1; width: 100%; max-width: 760px; margin: 0 auto; padding: 8px 20px 48px; display: flex; flex-direction: column; }
+.panel { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1); border-radius: 18px; padding: 28px; backdrop-filter: blur(8px); }
+.panel h1 { font-size: 1.7rem; margin: 0 0 8px; }
+.panel p, .panel li { color: #c9cfe6; }
+.panel ul { padding-left: 20px; }
+.stage label { color: #dfe4f7; }
+.stage input, .stage textarea { background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16); color: #fff; }
+.stage input::placeholder, .stage textarea::placeholder { color: #7f88aa; }
+.stage button { border-radius: 999px; padding: 11px 22px; background: #5b7cfa; border-color: #5b7cfa; }
+.stage button.secondary { background: transparent; color: #dfe4f7; border-color: rgba(255,255,255,0.25); }
+.stage button.ghost { background: transparent; border-color: transparent; color: #aab3d6; padding: 8px 12px; }
+.stage .error { color: #ff8787; }
+.stage .muted { color: #8f98bd; }
+.dropzone { display: block; border: 1.5px dashed rgba(255,255,255,0.25); border-radius: 14px; padding: 22px; text-align: center; cursor: pointer; margin-top: 6px; color: #c9cfe6; font-weight: 500; }
+.dropzone:hover, .dropzone.drag { border-color: #8ea2ff; background: rgba(91,124,250,0.08); }
+.dropzone input { display: none; }
+.dropzone .file { color: #fff; font-weight: 600; }
+.steps { display: flex; gap: 8px; margin-bottom: 18px; }
+.steps span { height: 4px; flex: 1; border-radius: 4px; background: rgba(255,255,255,0.15); }
+.steps span.on { background: #8ea2ff; }
+
+.wave-wrap { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 320px; }
+.wave { width: 100%; max-width: 640px; height: 200px; display: block; }
+.wave-label { margin-top: 18px; font-size: 1.05rem; font-weight: 600; color: #dfe4f7; min-height: 1.6em; text-align: center; }
+.wave-sub { margin-top: 4px; color: #8f98bd; font-size: 0.92rem; text-align: center; min-height: 1.4em; }
+.controls { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin-top: 26px; }
+.controls .done { padding: 14px 30px; font-size: 1.02rem; }
+.toolbar { display: flex; justify-content: center; gap: 4px; margin-top: 18px; flex-wrap: wrap; }
+.typed { width: 100%; max-width: 640px; margin-top: 16px; }
+
+.tx { margin-top: 26px; max-height: 42vh; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 18px; }
+.tx .msg { max-width: 85%; padding: 10px 14px; border-radius: 14px; white-space: pre-wrap; line-height: 1.45; }
+.tx .msg .who { display: block; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; margin-bottom: 3px; opacity: 0.75; }
+.tx .msg.interviewer { align-self: flex-start; background: rgba(91,124,250,0.18); }
+.tx .msg.candidate { align-self: flex-end; background: rgba(81,207,102,0.16); }
+.tx .msg.live { opacity: 0.7; border: 1px dashed rgba(255,255,255,0.25); }
 .center { text-align: center; }

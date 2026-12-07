@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
-// Optional HTTP basic auth for the recruiter side. Candidate links (/interview/*, /api/session/*) stay public.
+// Optional HTTP basic auth for the recruiter side. Candidate links (/interview/*, /apply/* and their APIs) stay public.
 export function proxy(request: NextRequest) {
   const password = process.env.ADMIN_PASSWORD;
   if (!password) return NextResponse.next();
@@ -19,5 +19,5 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!interview/|api/session/|_next/|favicon.ico).*)"],
+  matcher: ["/((?!interview/|apply/|api/session/|api/apply/|_next/|favicon.ico).*)"],
 };

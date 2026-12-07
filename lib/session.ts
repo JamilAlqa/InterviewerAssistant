@@ -1,11 +1,14 @@
 import "server-only";
 import { appendMessage, getInterviewByToken, getRole, getTranscript, markCompleted, markStarted } from "./db";
+import { ResumeError, saveResume } from "./resume";
 import { MAX_CANDIDATE_ANSWERS, nextInterviewerTurn } from "./interviewer";
 import type { InterviewStatus, Speaker } from "./types";
 
 export type SessionState = {
   candidateName: string;
   roleTitle: string;
+  company: string | null;
+  hasResume: boolean;
   status: InterviewStatus;
   transcript: { speaker: Speaker; text: string }[];
 };
@@ -31,6 +34,8 @@ export function getSessionState(token: string): SessionState {
   return {
     candidateName: interview.candidate_name,
     roleTitle: role.title,
+    company: role.company,
+    hasResume: Boolean(fresh.resume_text),
     status: fresh.status,
     transcript: getTranscript(interview.id).map((m) => ({ speaker: m.speaker, text: m.text })),
   };
@@ -53,6 +58,7 @@ async function withLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
 export async function startSession(token: string): Promise<SessionState> {
   const { interview, role } = load(token);
   if (interview.status === "completed") return getSessionState(token);
+  if (!interview.resume_text && interview.status === "pending") throw new SessionError("Please upload your resume first", 409);
   await withLock(interview.id, async () => {
     markStarted(interview.id);
     const transcript = getTranscript(interview.id);
@@ -88,5 +94,18 @@ export async function submitAnswer(token: string, rawText: string): Promise<Sess
     appendMessage(interview.id, "interviewer", turn.say);
     if (turn.done || answers >= MAX_CANDIDATE_ANSWERS) markCompleted(interview.id);
   });
+  return getSessionState(token);
+}
+
+/** Attaches the candidate's resume before the interview starts. */
+export async function attachResume(token: string, file: File): Promise<SessionState> {
+  const { interview } = load(token);
+  if (interview.status !== "pending") throw new SessionError("The interview has already started", 409);
+  try {
+    await saveResume(interview.id, file);
+  } catch (e) {
+    if (e instanceof ResumeError) throw new SessionError(e.message, 400);
+    throw e;
+  }
   return getSessionState(token);
 }
