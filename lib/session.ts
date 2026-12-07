@@ -2,6 +2,7 @@ import "server-only";
 import { appendMessage, getInterviewByToken, getRole, getTranscript, markCompleted, markStarted } from "./db";
 import { ResumeError, saveResume } from "./resume";
 import { MAX_CANDIDATE_ANSWERS, nextInterviewerTurn } from "./interviewer";
+import { scheduleEvaluation } from "./scorecards";
 import type { InterviewStatus, Speaker } from "./types";
 
 export type SessionState = {
@@ -70,6 +71,7 @@ export async function startSession(token: string): Promise<SessionState> {
       if (turn.done) markCompleted(interview.id);
     }
   });
+  scheduleEvaluation(interview.id);
   return getSessionState(token);
 }
 
@@ -94,6 +96,8 @@ export async function submitAnswer(token: string, rawText: string): Promise<Sess
     appendMessage(interview.id, "interviewer", turn.say);
     if (turn.done || answers >= MAX_CANDIDATE_ANSWERS) markCompleted(interview.id);
   });
+  // Score the interview in the background once it has finished.
+  scheduleEvaluation(interview.id);
   return getSessionState(token);
 }
 

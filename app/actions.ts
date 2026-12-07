@@ -9,10 +9,10 @@ export async function createInterviewAction(formData: FormData) {
   const roleId = String(formData.get("roleId") || "");
   const candidateName = String(formData.get("candidateName") || "").trim();
   const candidateEmail = String(formData.get("candidateEmail") || "").trim();
-  if (!getRole(roleId) || !candidateName) redirect("/?error=missing");
+  if (!getRole(roleId) || !candidateName) redirect("/new?error=missing");
   const interview = createInterview({ roleId, candidateName, candidateEmail: candidateEmail || null });
   revalidatePath("/");
-  redirect(`/?created=${interview.id}`);
+  redirect(`/new?created=${interview.id}`);
 }
 
 // Criteria are entered one per line as "Name: what good looks like".

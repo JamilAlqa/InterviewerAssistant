@@ -5,7 +5,8 @@ An AI interviewer that runs first-round voice screening interviews for tech role
 1. The recruiter pastes a **job description** on the Jobs page. Claude reads it and extracts what the interview should assess. The app gives one **shareable job link** (`/apply/<token>`). Role templates and per-candidate links still work too.
 2. Each candidate opens the link, enters their name and email, and **uploads their resume** (PDF, DOCX or text).
 3. The candidate has a **voice-only conversation** with an AI interviewer (Claude). Questions are tailored to their resume and the job, with follow-ups when answers are vague. A sound wave shows who is speaking; "See transcription" shows the text of both sides.
-4. The full **transcript** and the resume are saved for the recruiter.
+4. When the interview ends, Claude writes a **scorecard**: a 1 to 5 score per criterion with evidence linked to the transcript, an overall recommendation, strengths, concerns and follow-up questions for the next round.
+5. The recruiter reviews candidates on the **dashboard** (filter by role, sort by score), reads the scorecard, resume and full transcript, and marks each one Advance, On hold or Reject with private notes.
 
 ## Stack
 
@@ -37,11 +38,15 @@ Set `ADMIN_PASSWORD` in `.env.local` to put the recruiter pages behind HTTP basi
 | `lib/role-templates.ts` | Role templates seeded into an empty database |
 | `lib/interviewer.ts` | Claude prompt and call that produces the interviewer's next turn |
 | `lib/session.ts` | Interview flow: start, submit answer, finish |
-| `app/page.tsx`, `app/roles/` | Recruiter pages: create interview links, manage role templates |
-| `app/admin/interviews/[id]` | Transcript view |
+| `lib/evaluator.ts` | Claude prompt and call that scores a finished transcript against the role's criteria |
+| `lib/scorecards.ts` | Runs scoring in the background after an interview completes (also backfills and retries) |
 | `lib/jobs.ts` | Turns a pasted job description into a role with criteria (Claude) |
 | `lib/resume.ts` | Resume upload: text extraction (unpdf, mammoth) and storage in `data/resumes/` |
+| `app/page.tsx` | Recruiter dashboard: candidates by decision, role filter, score sort |
+| `app/new/` | Create a one-off interview link for a named candidate |
 | `app/jobs/` | Recruiter: create jobs from descriptions, copy job links |
+| `app/roles/` | Manage role templates |
+| `app/admin/interviews/[id]` | Candidate detail: scorecard, decision and notes, resume, full transcript |
 | `app/apply/[token]/` | Candidate: name, email and resume for a job link |
 | `app/interview/[token]/` | Candidate interview room (voice, waveform, transcription toggle) |
 | `app/api/session/[token]/` | Candidate API: state, start, turn |
@@ -52,3 +57,5 @@ Set `ADMIN_PASSWORD` in `.env.local` to put the recruiter pages behind HTTP basi
 - `roles(id, title, description, criteria JSON [{name, description}], job_description, company, share_token, created_at)`
 - `interviews(id, role_id, token, candidate_name, candidate_email, status pending|in_progress|completed, created_at, started_at, completed_at, resume_text, resume_filename)`
 - `messages(id, interview_id, seq, speaker interviewer|candidate, text, created_at)`
+- `evaluations(interview_id, status generating|ready|failed, recommendation strong_yes|yes|maybe|no|insufficient, overall_score, summary, criteria JSON [{name, score 1-5|null, evidence, refs}], strengths, concerns, follow_ups, error, model, created_at, updated_at)`
+- `reviews(interview_id, decision advance|hold|reject, notes, updated_at)`: the recruiter's own decision, kept apart from the AI scorecard

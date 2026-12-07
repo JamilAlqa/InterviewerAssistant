@@ -100,3 +100,63 @@ th { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color
 .tx .msg.candidate { align-self: flex-end; background: rgba(81,207,102,0.16); }
 .tx .msg.live { opacity: 0.7; border: 1px dashed rgba(255,255,255,0.25); }
 .center { text-align: center; }
+
+/* Recruiter dashboard and scorecards */
+.container.wide { max-width: 1180px; }
+.spread { justify-content: space-between; }
+.strong { font-weight: 600; }
+.nowrap { white-space: nowrap; }
+.pad { padding: 20px; margin: 0; }
+.card.flush { padding: 0; overflow-x: auto; }
+.card.flush table th:first-child, .card.flush table td:first-child { padding-left: 20px; }
+h3 { font-size: 0.95rem; margin: 16px 0 6px; }
+ul { margin: 0; padding-left: 20px; }
+li { margin-bottom: 4px; }
+.tabs { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--border); margin-bottom: 14px; }
+.tab { padding: 8px 12px; text-decoration: none; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; font-weight: 600; font-size: 0.92rem; }
+.tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+.tab .count { display: inline-block; min-width: 20px; padding: 0 6px; border-radius: 999px; background: #eef0f4; color: var(--muted); font-size: 0.75rem; text-align: center; }
+.filters { margin-bottom: 14px; }
+.filters select { width: auto; min-width: 180px; }
+label.inline { display: inline; margin: 0; }
+.summary-cell { max-width: 380px; color: #3d3d45; }
+.small-button { padding: 5px 10px; font-size: 0.85rem; }
+
+.score { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.score-num { min-width: 22px; }
+.score-track { width: 64px; height: 6px; border-radius: 999px; background: #e9ecef; overflow: hidden; }
+.score-fill { display: block; height: 100%; border-radius: 999px; }
+.score.high .score-fill { background: #2b8a3e; }
+.score.mid .score-fill { background: #e8a200; }
+.score.low .score-fill { background: #c92a2a; }
+.score.na { color: var(--muted); font-weight: 500; font-size: 0.85rem; }
+
+.rec { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 0.8rem; font-weight: 700; white-space: nowrap; }
+.rec.big { font-size: 1rem; padding: 6px 14px; }
+.rec.strong_yes { background: #2b8a3e; color: #fff; }
+.rec.yes { background: #d3f9d8; color: #2b8a3e; }
+.rec.maybe { background: #fff3bf; color: #8a6d00; }
+.rec.no { background: #ffe3e3; color: #c92a2a; }
+.rec.insufficient { background: #f1f3f5; color: #495057; }
+
+.decision { display: inline-block; padding: 2px 9px; border-radius: 6px; font-size: 0.8rem; font-weight: 700; border: 1px solid; }
+.decision.advance { color: #2b8a3e; border-color: #8ce99a; background: #ebfbee; }
+.decision.hold { color: #8a6d00; border-color: #ffe066; background: #fff9db; }
+.decision.reject { color: #c92a2a; border-color: #ffa8a8; background: #fff5f5; }
+
+.detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; align-items: start; }
+@media (max-width: 900px) { .detail-grid { grid-template-columns: 1fr; } }
+.sticky { position: sticky; top: 16px; }
+.headline { display: flex; gap: 24px; align-items: center; margin: 16px 0 8px; }
+table.criteria td:first-child { width: 170px; }
+table.criteria td:nth-child(2) { width: 120px; }
+.ref { margin-left: 4px; font-size: 0.78rem; text-decoration: none; background: #edf2ff; padding: 0 5px; border-radius: 4px; }
+.lists { gap: 0 24px; }
+.decisions { display: flex; flex-direction: column; gap: 6px; }
+.decision-option { display: flex; gap: 8px; align-items: center; margin: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; font-weight: 600; }
+.decision-option input { width: auto; margin: 0; }
+.decision-option:has(input:checked).advance { border-color: #2b8a3e; background: #ebfbee; }
+.decision-option:has(input:checked).hold { border-color: #e8a200; background: #fff9db; }
+.decision-option:has(input:checked).reject { border-color: #c92a2a; background: #fff5f5; }
+.bubble .seq { font-weight: 500; opacity: 0.7; }
+.bubble:target { outline: 2px solid var(--accent); }

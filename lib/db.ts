@@ -4,7 +4,20 @@ import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { ROLE_TEMPLATES } from "./role-templates";
-import type { Criterion, Interview, InterviewStatus, Role, Speaker, TranscriptMessage } from "./types";
+import type {
+  Criterion,
+  CriterionScore,
+  Decision,
+  Evaluation,
+  EvaluationStatus,
+  Interview,
+  InterviewStatus,
+  Recommendation,
+  Review,
+  Role,
+  Speaker,
+  TranscriptMessage,
+} from "./types";
 
 const DB_PATH = process.env.DATABASE_PATH || path.join(process.cwd(), "data", "interviewer.db");
 
@@ -43,6 +56,31 @@ function open(): DatabaseSync {
       text TEXT NOT NULL,
       created_at TEXT NOT NULL,
       UNIQUE (interview_id, seq)
+    );
+
+    -- AI scorecard for a completed interview (one per interview, regenerated in place).
+    CREATE TABLE IF NOT EXISTS evaluations (
+      interview_id TEXT PRIMARY KEY REFERENCES interviews(id) ON DELETE CASCADE,
+      status TEXT NOT NULL,
+      recommendation TEXT,
+      overall_score REAL,
+      summary TEXT NOT NULL DEFAULT '',
+      criteria TEXT NOT NULL DEFAULT '[]',
+      strengths TEXT NOT NULL DEFAULT '[]',
+      concerns TEXT NOT NULL DEFAULT '[]',
+      follow_ups TEXT NOT NULL DEFAULT '[]',
+      error TEXT,
+      model TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    -- The recruiter's own decision and notes, kept separate from the AI scorecard.
+    CREATE TABLE IF NOT EXISTS reviews (
+      interview_id TEXT PRIMARY KEY REFERENCES interviews(id) ON DELETE CASCADE,
+      decision TEXT,
+      notes TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL
     );
   `);
 
@@ -226,6 +264,123 @@ export function appendMessage(interviewId: string, speaker: Speaker, text: strin
     .prepare("INSERT INTO messages (interview_id, seq, speaker, text, created_at) VALUES (?, ?, ?, ?, ?)")
     .run(interviewId, next.seq, speaker, text, now());
   return toMessage(d.prepare("SELECT * FROM messages WHERE id = ?").get(info.lastInsertRowid) as Row);
+}
+
+// ---------- Evaluations (AI scorecards) ----------
+
+function toEvaluation(r: Row): Evaluation {
+  return {
+    interview_id: String(r.interview_id),
+    status: r.status as EvaluationStatus,
+    recommendation: r.recommendation == null ? null : (r.recommendation as Recommendation),
+    overall_score: r.overall_score == null ? null : Number(r.overall_score),
+    summary: String(r.summary),
+    criteria: JSON.parse(String(r.criteria)) as CriterionScore[],
+    strengths: JSON.parse(String(r.strengths)) as string[],
+    concerns: JSON.parse(String(r.concerns)) as string[],
+    follow_ups: JSON.parse(String(r.follow_ups)) as string[],
+    error: r.error == null ? null : String(r.error),
+    model: r.model == null ? null : String(r.model),
+    created_at: String(r.created_at),
+    updated_at: String(r.updated_at),
+  };
+}
+
+export function getEvaluation(interviewId: string): Evaluation | null {
+  const r = db().prepare("SELECT * FROM evaluations WHERE interview_id = ?").get(interviewId) as Row | undefined;
+  return r ? toEvaluation(r) : null;
+}
+
+/** Marks a scorecard as being generated, keeping any previous result visible until the new one lands. */
+export function markEvaluationGenerating(interviewId: string) {
+  const t = now();
+  db()
+    .prepare(
+      `INSERT INTO evaluations (interview_id, status, created_at, updated_at) VALUES (?, 'generating', ?, ?)
+       ON CONFLICT(interview_id) DO UPDATE SET status = 'generating', error = NULL, updated_at = excluded.updated_at`,
+    )
+    .run(interviewId, t, t);
+}
+
+export function saveEvaluation(
+  interviewId: string,
+  e: Pick<Evaluation, "recommendation" | "overall_score" | "summary" | "criteria" | "strengths" | "concerns" | "follow_ups" | "model">,
+) {
+  db()
+    .prepare(
+      `UPDATE evaluations SET status = 'ready', recommendation = ?, overall_score = ?, summary = ?, criteria = ?,
+         strengths = ?, concerns = ?, follow_ups = ?, model = ?, error = NULL, updated_at = ?
+       WHERE interview_id = ?`,
+    )
+    .run(
+      e.recommendation,
+      e.overall_score,
+      e.summary,
+      JSON.stringify(e.criteria),
+      JSON.stringify(e.strengths),
+      JSON.stringify(e.concerns),
+      JSON.stringify(e.follow_ups),
+      e.model,
+      now(),
+      interviewId,
+    );
+}
+
+export function markEvaluationFailed(interviewId: string, error: string) {
+  db().prepare("UPDATE evaluations SET status = 'failed', error = ?, updated_at = ? WHERE interview_id = ?").run(error.slice(0, 1000), now(), interviewId);
+}
+
+// ---------- Recruiter reviews ----------
+
+export function getReview(interviewId: string): Review | null {
+  const r = db().prepare("SELECT * FROM reviews WHERE interview_id = ?").get(interviewId) as Row | undefined;
+  return r
+    ? { interview_id: String(r.interview_id), decision: r.decision == null ? null : (r.decision as Decision), notes: String(r.notes), updated_at: String(r.updated_at) }
+    : null;
+}
+
+export function saveReview(interviewId: string, input: { decision: Decision | null; notes: string }) {
+  db()
+    .prepare(
+      `INSERT INTO reviews (interview_id, decision, notes, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(interview_id) DO UPDATE SET decision = excluded.decision, notes = excluded.notes, updated_at = excluded.updated_at`,
+    )
+    .run(interviewId, input.decision, input.notes, now());
+}
+
+// ---------- Dashboard ----------
+
+export type DashboardRow = InterviewListItem & {
+  answer_count: number;
+  evaluation: Evaluation | null;
+  decision: Decision | null;
+};
+
+/** Every interview with its scorecard and the recruiter's decision, newest first. */
+export function listDashboard(): DashboardRow[] {
+  const rows = db()
+    .prepare(
+      `SELECT i.*, r.title AS role_title,
+              (SELECT COUNT(*) FROM messages m WHERE m.interview_id = i.id) AS message_count,
+              (SELECT COUNT(*) FROM messages m WHERE m.interview_id = i.id AND m.speaker = 'candidate') AS answer_count,
+              rv.decision AS review_decision
+       FROM interviews i
+       JOIN roles r ON r.id = i.role_id
+       LEFT JOIN reviews rv ON rv.interview_id = i.id
+       ORDER BY COALESCE(i.completed_at, i.started_at, i.created_at) DESC`,
+    )
+    .all() as Row[];
+  const evals = new Map(
+    (db().prepare("SELECT * FROM evaluations").all() as Row[]).map((r) => [String(r.interview_id), toEvaluation(r)]),
+  );
+  return rows.map((r) => ({
+    ...toInterview(r),
+    role_title: String(r.role_title),
+    message_count: Number(r.message_count),
+    answer_count: Number(r.answer_count),
+    evaluation: evals.get(String(r.id)) ?? null,
+    decision: r.review_decision == null ? null : (r.review_decision as Decision),
+  }));
 }
 
 // ---------- Resumes ----------
