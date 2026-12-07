@@ -1,0 +1,65 @@
+:root {
+  --bg: #f7f7f8;
+  --card: #ffffff;
+  --text: #1c1c1f;
+  --muted: #6b6b76;
+  --border: #e3e3e8;
+  --accent: #3b5bdb;
+  --accent-text: #ffffff;
+  --danger: #c92a2a;
+  --ok: #2b8a3e;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+* { box-sizing: border-box; }
+body { margin: 0; line-height: 1.5; }
+a { color: var(--accent); }
+.container { max-width: 960px; margin: 0 auto; padding: 24px 20px 64px; }
+.nav { display: flex; gap: 20px; align-items: baseline; border-bottom: 1px solid var(--border); background: var(--card); padding: 14px 20px; }
+.nav .brand { font-weight: 700; margin-right: auto; color: var(--text); text-decoration: none; }
+.nav a { text-decoration: none; }
+h1 { font-size: 1.6rem; margin: 8px 0 16px; }
+h2 { font-size: 1.15rem; margin: 0 0 12px; }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 20px; margin-bottom: 20px; }
+.muted { color: var(--muted); }
+.small { font-size: 0.875rem; }
+label { display: block; font-weight: 600; font-size: 0.9rem; margin: 12px 0 4px; }
+input, select, textarea { width: 100%; padding: 9px 11px; border: 1px solid var(--border); border-radius: 8px; font: inherit; background: #fff; }
+textarea { min-height: 90px; resize: vertical; }
+button, .button { display: inline-block; padding: 9px 16px; border-radius: 8px; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-text); font: inherit; font-weight: 600; cursor: pointer; text-decoration: none; }
+button.secondary, .button.secondary { background: #fff; color: var(--accent); }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+.row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+@media (max-width: 640px) { .grid2 { grid-template-columns: 1fr; } }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; background: #eee; }
+.badge.pending { background: #f1f3f5; color: #495057; }
+.badge.in_progress { background: #fff3bf; color: #8a6d00; }
+.badge.completed { background: #d3f9d8; color: var(--ok); }
+.linkbox { display: flex; gap: 8px; }
+.linkbox input { font-family: ui-monospace, monospace; font-size: 0.85rem; }
+.error { color: var(--danger); }
+.notice { background: #e7f5ff; border: 1px solid #a5d8ff; padding: 12px 14px; border-radius: 8px; margin-bottom: 16px; }
+
+/* Transcript */
+.transcript { display: flex; flex-direction: column; gap: 12px; }
+.bubble { max-width: 85%; padding: 10px 14px; border-radius: 12px; white-space: pre-wrap; }
+.bubble.interviewer { background: #edf2ff; align-self: flex-start; }
+.bubble.candidate { background: #f1f3f5; align-self: flex-end; }
+.bubble .who { display: block; font-size: 0.75rem; font-weight: 700; color: var(--muted); margin-bottom: 2px; }
+
+/* Candidate interview room */
+.room { max-width: 720px; margin: 0 auto; padding: 32px 20px 64px; }
+.orb { width: 120px; height: 120px; border-radius: 50%; margin: 12px auto 20px; background: radial-gradient(circle at 35% 35%, #91a7ff, #3b5bdb); transition: transform 0.3s; }
+.orb.speaking { animation: pulse 1s ease-in-out infinite; }
+.orb.listening { background: radial-gradient(circle at 35% 35%, #8ce99a, #2b8a3e); animation: pulse 1.6s ease-in-out infinite; }
+.orb.thinking { background: radial-gradient(circle at 35% 35%, #ced4da, #868e96); animation: pulse 2.2s ease-in-out infinite; }
+@keyframes pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.07); } }
+.status { text-align: center; font-weight: 600; min-height: 1.5em; }
+.question { font-size: 1.2rem; text-align: center; margin: 12px 0 20px; }
+.live { min-height: 80px; background: #fff; border: 1px dashed var(--border); border-radius: 10px; padding: 12px; margin-bottom: 12px; white-space: pre-wrap; }
+.center { text-align: center; }
