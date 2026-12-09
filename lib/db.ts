@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { DB_PATH } from "./paths";
 import { ROLE_TEMPLATES } from "./role-templates";
 import type {
   Criterion,
@@ -19,7 +20,6 @@ import type {
   TranscriptMessage,
 } from "./types";
 
-const DB_PATH = process.env.DATABASE_PATH || path.join(process.cwd(), "data", "interviewer.db");
 
 function open(): DatabaseSync {
   fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });

@@ -4,14 +4,13 @@ import path from "node:path";
 import mammoth from "mammoth";
 import { extractText, getDocumentProxy } from "unpdf";
 import { setResume } from "./db";
+import { RESUME_DIR } from "./paths";
 
 export const MAX_RESUME_BYTES = 5 * 1024 * 1024;
 const MAX_RESUME_CHARS = 30_000;
 const ALLOWED = [".pdf", ".docx", ".txt", ".md"];
 
 export class ResumeError extends Error {}
-
-const RESUME_DIR = path.join(path.dirname(process.env.DATABASE_PATH || path.join(process.cwd(), "data", "x.db")), "resumes");
 
 async function extract(ext: string, buf: Buffer): Promise<string> {
   if (ext === ".pdf") {
