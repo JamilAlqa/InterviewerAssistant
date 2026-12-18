@@ -46,10 +46,23 @@ async def _ensure_database(url: str) -> None:
         await admin.close()
 
 
+def check_databases_differ(database_url: str, test_database_url: str) -> None:
+    """The suite drops and recreates every table; never let it touch the real database."""
+    a, b = make_url(database_url), make_url(test_database_url)
+    if (a.host, a.port or 5432, a.database) == (b.host, b.port or 5432, b.database):
+        raise pytest.UsageError(
+            f"DATABASE_URL and TEST_DATABASE_URL point to the same database ({a.database!r}). "
+            "The tests wipe and rebuild the schema, so set TEST_DATABASE_URL to a separate "
+            "database such as interviewer_test."
+        )
+
+
 @pytest.fixture(scope="session")
 def test_db_url() -> str:
     """Create the test database if missing, then migrate it to head once per session."""
-    url = get_settings().test_database_url
+    settings = get_settings()
+    check_databases_differ(settings.database_url, settings.test_database_url)
+    url = settings.test_database_url
     try:
         asyncio.run(_ensure_database(url))
     except (OSError, asyncpg.PostgresError, TimeoutError) as err:

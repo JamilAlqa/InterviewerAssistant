@@ -251,9 +251,10 @@ class TrendPoint(Base):
 
     id: Mapped[uuid.UUID] = _pk()
     interview_id: Mapped[uuid.UUID] = _fk("interviews.id")
-    role_id: Mapped[uuid.UUID] = _fk("roles.id")
+    # Roles are closed, not deleted; deleting one must not erase history.
+    role_id: Mapped[uuid.UUID] = _fk("roles.id", ondelete="RESTRICT")
     turn_n: Mapped[int] = mapped_column(Integer)  # 0 = after the resume
-    score: Mapped[float] = mapped_column(Numeric(6, 5))
+    score: Mapped[float] = mapped_column(Numeric(6, 5, asdecimal=False))
     created_at: Mapped[datetime] = _created()
 
 
@@ -266,7 +267,7 @@ class Match(Base):
 
     id: Mapped[uuid.UUID] = _pk()
     interview_id: Mapped[uuid.UUID] = _fk("interviews.id", index=False)
-    role_id: Mapped[uuid.UUID] = _fk("roles.id")
+    role_id: Mapped[uuid.UUID] = _fk("roles.id", ondelete="RESTRICT")
     score: Mapped[int] = mapped_column(Integer)
     rank: Mapped[int] = mapped_column(Integer)
     summary: Mapped[str] = mapped_column(Text, server_default="")
