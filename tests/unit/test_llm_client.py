@@ -86,9 +86,7 @@ async def test_parse_returns_schema_instance(sm):
     assert kw["model"] == "claude-test"
     assert kw["output_format"] is Answer
     assert kw["output_config"] == {"effort": "medium"}
-    assert kw["system"] == [
-        {"type": "text", "text": "sys", "cache_control": {"type": "ephemeral"}}
-    ]
+    assert kw["system"] == [{"type": "text", "text": "sys", "cache_control": {"type": "ephemeral"}}]
     assert kw["messages"] == [{"role": "user", "content": "hi"}]
     assert kw["max_tokens"] >= 4096
 

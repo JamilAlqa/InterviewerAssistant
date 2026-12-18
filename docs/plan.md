@@ -131,68 +131,158 @@ infra/                    CDK app
 ```python
 # app/llm/client.py
 class LLMRefused(Exception): ...
+
+
 class LLMClient(Protocol):
-    async def parse(self, *, purpose: str, system: str, messages: list[dict],
-                    schema: type[T], effort: str = "low",
-                    interview_id: UUID | None = None) -> T: ...
+    async def parse(
+        self,
+        *,
+        purpose: str,
+        system: str,
+        messages: list[dict],
+        schema: type[T],
+        effort: str = "low",
+        interview_id: UUID | None = None,
+    ) -> T: ...
+
+
 # AnthropicLLM implements it with AsyncAnthropic().messages.parse; FakeLLM replays scripted outputs.
+
 
 # app/embeddings/base.py
 class Embedder(Protocol):
-    async def embed(self, texts: list[str]) -> list[list[float]]: ...   # 1,024 floats each
+    async def embed(self, texts: list[str]) -> list[list[float]]: ...  # 1,024 floats each
+
 
 # app/roles/schemas.py
-class Requirement(BaseModel): label: str; description: str; recognize_by: list[str]
+class Requirement(BaseModel):
+    label: str
+    description: str
+    recognize_by: list[str]
+
+
 class RoleCard(BaseModel):
-    title: str; title_variants: list[str]; seniority: str; min_years: float | None
-    location: str; work_model: str
-    must_haves: list[Requirement]        # 3 to 5
-    nice_to_haves: list[Requirement]; exclusions: list[str]
+    title: str
+    title_variants: list[str]
+    seniority: str
+    min_years: float | None
+    location: str
+    work_model: str
+    must_haves: list[Requirement]  # 3 to 5
+    nice_to_haves: list[Requirement]
+    exclusions: list[str]
     relevant_experience_keywords: list[str]
-    pay_min: int | None; pay_max: int | None
-    public_summary: str                  # candidate-facing, no client name
+    pay_min: int | None
+    pay_max: int | None
+    public_summary: str  # candidate-facing, no client name
+
+
 # `Role` below is the database row: id, status, client_name, is_public, card: RoleCard.
 
+
 # app/candidates/schemas.py
-class Job(BaseModel): title: str; company: str; start: str; end: str | None; summary: str   # dates "YYYY-MM"
+class Job(BaseModel):
+    title: str
+    company: str
+    start: str
+    end: str | None
+    summary: str  # dates "YYYY-MM"
+
+
 class CandidateProfile(BaseModel):
-    name: str; email: str | None; location: str | None; headline: str | None
-    jobs: list[Job]; skills: list[str]; education: list[str]
+    name: str
+    email: str | None
+    location: str | None
+    headline: str | None
+    jobs: list[Job]
+    skills: list[str]
+    education: list[str]
+
 
 # app/interview/state.py
 Phase = Literal["opening", "narrowing", "depth", "close", "done"]
-OPENING_TOPICS = ("current_role", "looking_for", "pay_expectation",
-                  "location_work_model", "availability", "work_authorization")
+OPENING_TOPICS = (
+    "current_role",
+    "looking_for",
+    "pay_expectation",
+    "location_work_model",
+    "availability",
+    "work_authorization",
+)
+
+
 class InterviewState(BaseModel):
-    phase: Phase; turn_count: int; started_at: datetime
-    covered_topics: list[str]; roles_in_play: list[UUID]; facts: dict[str, str]
-class TurnDecision(BaseModel):           # what the model returns each turn
-    reply: str; topics_covered: list[str]; facts: dict[str, str]
-    drop_roles: list[str]; ready_to_close: bool      # role ids as strings
-class Turn(BaseModel): text: str; phase: Phase; done: bool
+    phase: Phase
+    turn_count: int
+    started_at: datetime
+    covered_topics: list[str]
+    roles_in_play: list[UUID]
+    facts: dict[str, str]
+
+
+class TurnDecision(BaseModel):  # what the model returns each turn
+    reply: str
+    topics_covered: list[str]
+    facts: dict[str, str]
+    drop_roles: list[str]
+    ready_to_close: bool  # role ids as strings
+
+
+class Turn(BaseModel):
+    text: str
+    phase: Phase
+    done: bool
+
 
 # app/interview/engine.py
 class InterviewEngine:
-    def __init__(self, llm: LLMClient, embedder: Embedder, roles: list[Role],
-                 profile: CandidateProfile, state: InterviewState | None = None): ...
+    def __init__(
+        self,
+        llm: LLMClient,
+        embedder: Embedder,
+        roles: list[Role],
+        profile: CandidateProfile,
+        state: InterviewState | None = None,
+    ): ...
     async def opening(self) -> Turn: ...
     async def respond(self, candidate_text: str) -> Turn: ...
+
     state: InterviewState
 
+
 # app/interview/trend.py
-def trend_scores(requirement_vecs: dict[UUID, list[list[float]]],
-                 chunk_vecs: list[list[float]]) -> dict[UUID, float]: ...
+def trend_scores(
+    requirement_vecs: dict[UUID, list[list[float]]], chunk_vecs: list[list[float]]
+) -> dict[UUID, float]: ...
+
 
 # app/matching/quotes.py and scoring.py
 def verify_quote(quote: str, source_text: str) -> bool: ...
-def role_score(met: int, contradicted: int, nice_shown: int) -> int: ...   # 2*met - 3*contradicted + nice_shown
+def role_score(
+    met: int, contradicted: int, nice_shown: int
+) -> int: ...  # 2*met - 3*contradicted + nice_shown
+
+
 class Evidence(BaseModel):
-    requirement_id: UUID; verdict: Literal["met", "unknown", "contradicted"]
-    quote: str | None; source: Literal["resume", "transcript"] | None; turn_n: int | None
+    requirement_id: UUID
+    verdict: Literal["met", "unknown", "contradicted"]
+    quote: str | None
+    source: Literal["resume", "transcript"] | None
+    turn_n: int | None
+
+
 class Match(BaseModel):
-    role_id: UUID; score: int; rank: int; summary: str; evidence: list[Evidence]
-    verify_on_call: list[str]; pay_fit: Literal["within", "above", "below", "unknown"]
-    location_fit: bool | None; needs_review: bool
+    role_id: UUID
+    score: int
+    rank: int
+    summary: str
+    evidence: list[Evidence]
+    verify_on_call: list[str]
+    pay_fit: Literal["within", "above", "below", "unknown"]
+    location_fit: bool | None
+    needs_review: bool
+
+
 async def score_interview(interview_id: UUID, llm: LLMClient, db: AsyncSession) -> list[Match]: ...
 ```
 

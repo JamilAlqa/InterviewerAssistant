@@ -128,8 +128,7 @@ class AnthropicLLM:
                         input_tokens=getattr(usage, "input_tokens", 0) or 0,
                         output_tokens=getattr(usage, "output_tokens", 0) or 0,
                         cache_read_tokens=getattr(usage, "cache_read_input_tokens", 0) or 0,
-                        cache_creation_tokens=getattr(usage, "cache_creation_input_tokens", 0)
-                        or 0,
+                        cache_creation_tokens=getattr(usage, "cache_creation_input_tokens", 0) or 0,
                         duration_ms=duration_ms,
                         stop_reason=stop_reason,
                     )
@@ -157,8 +156,14 @@ class FakeLLM:
         interview_id: UUID | None = None,
     ) -> T:
         self.calls.append(
-            dict(purpose=purpose, system=system, messages=messages, schema=schema,
-                 effort=effort, interview_id=interview_id)  # fmt: skip
+            dict(
+                purpose=purpose,
+                system=system,
+                messages=messages,
+                schema=schema,
+                effort=effort,
+                interview_id=interview_id,
+            )  # fmt: skip
         )
         if not self._script:
             raise FakeScriptError(

@@ -3,6 +3,7 @@
 Dates are "YYYY-MM" strings, or "present" for a current job. Overlapping
 jobs are merged so time is never counted twice.
 """
+
 from __future__ import annotations
 
 from datetime import date
