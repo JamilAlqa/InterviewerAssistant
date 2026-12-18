@@ -19,6 +19,7 @@ from app.interview.messages import (
     render_messages,
     render_system,
 )
+from app.interview.protected import remove_protected
 from app.interview.spoken import (
     CLOSE_QUESTION,
     FALLBACK_CLOSE,
@@ -52,6 +53,7 @@ MAX_EXCHANGE_S = 3 * 60  # the most one exchange adds to the active time
 MAX_FAILURES = 3
 EMBED_TIMEOUT_S = 5.0
 DEPTH_ROLES = 3
+MAX_OPENING_TURNS = 12
 MAX_NARROWING_TURNS = 8
 
 _ADDRESS = re.compile(r"[^@\s,;<>]+@[^@\s,;<>]+\.[A-Za-z]{2,}")
@@ -124,8 +126,6 @@ class InterviewEngine:
         self._count_turn()
         next_state = self.state.model_copy(deep=True)
         next_state.phase = self._next_phase()
-        if next_state.phase == "depth" and len(next_state.roles_in_play) > DEPTH_ROLES:
-            next_state.roles_in_play = self._closest(next_state.roles_in_play)[:DEPTH_ROLES]
         short_note = self._short_note(candidate_text, next_state.phase)
 
         try:
@@ -205,7 +205,8 @@ class InterviewEngine:
             return "close"
         if s.phase == "depth":
             return "close" if s.ready_to_close or self._all_asked() else "depth"
-        if s.phase == "opening" and self._topics_left():
+        # Turns count from the start, so this is how many answers the opening has had.
+        if s.phase == "opening" and self._topics_left() and s.turn_count < MAX_OPENING_TURNS:
             return "opening"
         if len(s.roles_in_play) > DEPTH_ROLES and s.narrowing_turns < MAX_NARROWING_TURNS:
             return "narrowing"
@@ -231,6 +232,7 @@ class InterviewEngine:
                 state,
                 self._roles,
                 trend=self.trend,
+                focus=self._closest(state.roles_in_play)[:DEPTH_ROLES],
                 topics_left=self._topics_left(),
                 short_note=short_note,
                 turns_left=max(0, MAX_TURNS - state.turn_count),
@@ -252,7 +254,7 @@ class InterviewEngine:
             return text, True
         if phase == "done":
             return text or FALLBACK_GOODBYE, True
-        if text and ("?" in text or "?" not in reply):
+        if "?" in text:
             return text, True
         if phase == "close":
             return (f"{text} {CLOSE_QUESTION}" if text else FALLBACK_CLOSE), False
@@ -281,12 +283,20 @@ class InterviewEngine:
                 value = value.rstrip(".,;")
                 if not _ADDRESS.fullmatch(value):
                     continue
+            elif value:
+                value = remove_protected(value)
+                if not value and key in FACT_KEYS and key not in state.facts:
+                    state.withheld_topics.append(key)
             if key in FACT_KEYS and value:
                 state.facts[key] = value
-        # A claim alone does not cover a topic: its fact must be stored, or it was declined.
+        # A claim alone does not cover a topic: its fact must be stored or withheld, or it was
+        # declined.
+        withheld = set(state.withheld_topics)
         declined = {*state.declined_topics, *d.topics_declined}
+        state.withheld_topics = [t for t in FACT_KEYS if t in withheld and t not in state.facts]
         state.declined_topics = [t for t in FACT_KEYS if t in declined and t not in state.facts]
-        covered = {t for t in d.topics_covered if t in state.facts} | set(state.declined_topics)
+        answered = {*state.facts, *state.withheld_topics}
+        covered = {t for t in d.topics_covered if t in answered} | set(state.declined_topics)
         state.covered_topics += [
             t for t in FACT_KEYS if t in covered and t not in state.covered_topics
         ]
@@ -295,6 +305,10 @@ class InterviewEngine:
         state.must_haves_asked = list(dict.fromkeys([*state.must_haves_asked, *asked]))
 
         kept = [rid for rid in state.roles_in_play if str(rid) not in d.drop_roles]
-        state.roles_in_play = kept or self._closest(state.roles_in_play)[:1]
+        kept = kept or self._closest(state.roles_in_play)[:1]
+        # Cut after the latest answer has ruled roles out, so those do not take a place.
+        if state.phase == "depth" and len(kept) > DEPTH_ROLES:
+            kept = self._closest(kept)[:DEPTH_ROLES]
+        state.roles_in_play = kept
         state.ready_to_close = state.phase == "depth" and d.ready_to_close
         state.open_question = d.open_question

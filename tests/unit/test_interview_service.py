@@ -159,6 +159,25 @@ async def test_start_returns_the_interview_in_progress(session):
     assert len(await turns_of(session, first.id)) == 3
 
 
+async def test_start_again_switches_the_mode(session):
+    cand, _ = await seed(session)
+    first, _ = await start_interview(session, cand.id, FakeEmbedder(), mode="voice")
+    again, _ = await start_interview(session, cand.id, FakeEmbedder(), mode="text")
+    await session.refresh(again)
+    assert (again.id, again.mode) == (first.id, "text")
+
+
+async def test_old_shape_state_can_be_continued(session):
+    cand, _ = await seed(session)
+    interview, _ = await start_interview(session, cand.id, FakeEmbedder())
+    interview.state = {k: v for k, v in interview.state.items() if k != "last_active_at"}
+    await session.commit()
+    again, _ = await start_interview(session, cand.id, FakeEmbedder())
+    llm = FakeLLM([decision("Fine. What next?")])
+    args = dict(db=session, llm=llm, embedder=FakeEmbedder())
+    assert (await run_turn(again.id, "a full answer", **args)).text == "Fine. What next?"
+
+
 async def test_completed_interview_does_not_block_a_new_one(session):
     cand, _ = await seed(session)
     first, _ = await start_interview(session, cand.id, FakeEmbedder())
@@ -256,9 +275,10 @@ async def test_answer_to_a_question_not_seen_is_refused(session):
     interview, _ = await start_interview(session, cand.id, FakeEmbedder())
     args = dict(db=session, llm=FakeLLM([decision()]), embedder=FakeEmbedder())
     await run_turn(interview.id, "a full answer", last_seen_n=1, **args)
+    interview_id = interview.id
     with pytest.raises(StaleAnswerError):
-        await run_turn(interview.id, "a full answer", last_seen_n=1, **args)
-    assert len(await turns_of(session, interview.id)) == 3
+        await run_turn(interview_id, "a full answer", last_seen_n=1, **args)
+    assert len(await turns_of(session, interview_id)) == 3
 
 
 # --- finish ---
@@ -382,6 +402,36 @@ async def test_waiting_for_a_busy_interview_ends_in_a_clear_error(committed_db, 
         assert await db.scalar(select(func.count()).select_from(Interview)) == 1
         await holder.rollback()
         assert (await run_turn(interview.id, "a full answer", **args)).text
+
+
+@pytest.mark.parametrize("case", ["stale", "finished"])
+async def test_refused_answer_does_not_keep_the_interview_locked(committed_db, case):
+    async with committed_db() as db:
+        cand, _ = await seed(db)
+        interview, _ = await start_interview(db, cand.id, FakeEmbedder())
+        if case == "finished":
+            interview.status = "completed"
+            await db.commit()
+    error = StaleAnswerError if case == "stale" else InterviewFinishedError
+    async with committed_db() as db, committed_db() as other:
+        with pytest.raises(error):
+            await run_turn(interview.id, "a full answer", last_seen_n=0, db=db, llm=FakeLLM([]),
+                           embedder=FakeEmbedder())  # fmt: skip
+        # `db` is still open; another connection can take the row at once.
+        await other.execute(
+            select(Interview).where(Interview.id == interview.id).with_for_update(nowait=True)
+        )
+
+
+async def test_start_without_roles_does_not_keep_the_candidate_locked(committed_db):
+    async with committed_db() as db:
+        cand, _ = await seed(db, n_roles=0)
+    async with committed_db() as db, committed_db() as other:
+        with pytest.raises(NoOpenRolesError):
+            await start_interview(db, cand.id, FakeEmbedder())
+        await other.execute(
+            select(Candidate).where(Candidate.id == cand.id).with_for_update(nowait=True)
+        )
 
 
 async def test_lock_wait_limit_does_not_stay_on_the_transaction(committed_db):

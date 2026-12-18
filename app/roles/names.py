@@ -6,6 +6,7 @@ replaces it with "the client".
 """
 
 import re
+from collections.abc import Callable
 
 PLACEHOLDER = "the client"
 SUFFIXES = (
@@ -21,11 +22,28 @@ _POSSESSIVE = r"(?P<poss>['\u2019]s)?"
 
 
 def core_words(client_name: str) -> list[str]:
-    """The distinctive words of a name: legal and generic suffixes dropped from the end."""
-    words = re.findall(r"[A-Za-z0-9]+", client_name)
-    while len(words) > 1 and words[-1].lower() in SUFFIXES:
+    """The distinctive words of a name, without a leading "The" or legal and generic suffixes.
+
+    "&" and "and" both come back as "and".
+    """
+    words = re.findall(r"[A-Za-z0-9]+|&", client_name)
+    words = ["and" if w == "&" or w.lower() == "and" else w for w in words]
+    while len(words) > 1 and words[0].lower() in ("the", "and"):
+        words.pop(0)
+    while len(words) > 1 and words[-1].lower() in (*SUFFIXES, "and"):
         words.pop()
-    return words
+    return words if words != ["and"] else []
+
+
+def join_words(words: list[str], render: Callable[[str], str]) -> str:
+    """A pattern for the words in a row, however they are separated. "and" may be "&" or missing."""
+    out = ""
+    for i, w in enumerate(words):
+        if w == "and":
+            out += rf"(?:(?i:and|&){_SEP})?"
+        else:
+            out += render(w) + (_SEP if i < len(words) - 1 else "")
+    return out
 
 
 def _word(w: str, capitalized: bool) -> str:
@@ -36,7 +54,7 @@ def _word(w: str, capitalized: bool) -> str:
 
 
 def _pattern(words: list[str], capitalized: bool) -> re.Pattern[str]:
-    body = _SEP.join(_word(w, capitalized) for w in words)
+    body = join_words(words, lambda w: _word(w, capitalized))
     return re.compile(
         rf"(?<![A-Za-z0-9])(?P<the>(?i:the)\s+)?{body}{_SUFFIX}{_POSSESSIVE}{_END}"
     )
@@ -45,7 +63,11 @@ def _pattern(words: list[str], capitalized: bool) -> re.Pattern[str]:
 def _patterns(client_name: str) -> tuple[re.Pattern[str], list[re.Pattern[str]]]:
     words = core_words(client_name)
     full = _pattern(words, capitalized=False)
-    partial = [_pattern(words[:k], capitalized=True) for k in range(len(words) - 1, 0, -1)]
+    partial = [
+        _pattern(words[:k], capitalized=True)
+        for k in range(len(words) - 1, 0, -1)
+        if words[k - 1] != "and"
+    ]
     return full, partial
 
 

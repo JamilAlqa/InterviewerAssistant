@@ -1,0 +1,207 @@
+"""Keeps protected topics out of stored text: facts now, summaries later.
+
+Family, age, health, religion, race, origin, gender, orientation, citizenship or visa type, and
+current or past pay. Pure functions over text. The patterns need a personal context, so work
+language such as "family of models" or "race conditions" passes. A word list cannot catch
+everything: the prompts ask for the same thing, and this is the net under them.
+"""
+
+import re
+
+# Nouns that turn a sensitive word into an industry or a product: "cancer research platform".
+_BIZ = (
+    r"(?!['\u2019]?s?[ -]+(?:\w+[ -]+)?(?:tech|technology|platforms?|start-?ups?|compan(?:y|ies)|"
+    r"apps?|applications?|research|data|datasets?|models?|systems?|software|products?|services?|"
+    r"industry|insurance|claims?|providers?|hospitals?|centers?|clinics?|universit(?:y|ies)|"
+    r"college|schools?|charit(?:y|ies)|nonprofits?|teams?|users?|customers?|payments?|detection|"
+    r"classif\w+|fields?|columns?|tables?|dashboards?)\b)"
+)
+_CHILD_TECH = (
+    r"(?![ -]+(?:process(?:es)?|nodes?|class(?:es)?|jobs?|workflows?|dags?|themes?|elements?|"
+    r"windows?|accounts?|records?|components?|resources?|topics?|spans?|tasks?|tickets?|"
+    r"relationships?|hierarch(?:y|ies)|keys?)\b)"
+)
+_ILLNESS = (
+    r"(?:cancer|diabetes|depression|anxiety|adhd|autism|dyslexia|epilepsy|arthritis|asthma|"
+    r"multiple sclerosis|bipolar(?: disorder)?|ptsd|hiv)"
+)
+_DEMONYM = (
+    r"(?:indian|pakistani|bangladeshi|chinese|taiwanese|japanese|korean|vietnamese|filipin[oa]|"
+    r"mexican|brazilian|colombian|cuban|venezuelan|nigerian|ghanaian|kenyan|ethiopian|egyptian|"
+    r"iranian|iraqi|israeli|palestinian|lebanese|syrian|turkish|arab|russian|ukrainian|polish|"
+    r"german|french|italian|spanish|irish|british|canadian|african|european|asian)"
+)
+
+_PATTERNS = [
+    # family
+    r"\b(?:kids?|bab(?:y|ies)(?! steps)|toddlers?|newborn|infant|grandchild(?:ren)?)\b" + _BIZ,
+    r"(?<!parent[-/])(?<!parent and )\bchild(?:ren)?\b(?!['\u2019]s)" + _CHILD_TECH + _BIZ,
+    r"\b(?:child-?care|day-?care|nanny|school (?:run|pick-?up|drop-?off))\b" + _BIZ,
+    r"\b(?:my|his|her|their|our|a|young|teenage|two|three) sons?\b|\bdaughters?\b" + _BIZ,
+    r"\b(?:wife|husband|spouse|fianc[e\u00e9]e?|boyfriend|girlfriend)\b" + _BIZ,
+    r"\b(?:my|his|her|their) partner(?:['\u2019]s)?\b(?! (?:integrations?|api|org\w*|network))"
+    + _BIZ,
+    r"\b(?:is|am|are|got|getting|recently|newly|just|be) married\b|^\W*married\b(?! the)",
+    r"\bmarital\b|\bdivorc\w+|\bwidow(?:ed|er)?\b|\bnewlywed\b|\b(?:my|his|her|their) wedding\b",
+    r"\b(?:pregnan\w+|maternity|paternity|parental leave|caregiv(?:er|ing))\b" + _BIZ,
+    r"\bexpecting (?:a|our|their|his|her|my)(?: \w+)? (?:baby|child)\b",
+    r"\b(?:mother|father|grand(?:mother|father|parents?)|siblings?|niece|nephew)\b" + _BIZ,
+    r"(?-i:\b(?:[Mm]om|[Mm]um|[Dd]ad)\b)(?!-and-)",  # not MoM, month over month
+    r"\b(?:my|his|her|their|our) (?:sister|brother)s?\b(?! (?:orgs?|sites?|teams?|compan))",
+    r"\b(?:my|his|her|their|our|aging|ageing|elderly|ailing|sick) parents\b",
+    r"\b(?:a|new|working|single|as a|being a) parent\b(?=\W*$| (?:of|with|and|who|to)\b)",
+    r"\b(?:my|his|her|their|our|young|growing|extended|immediate|the|to|for|with|near|raising|"
+    r"has|a|more|and) family\b(?! (?:of|offices?|medicine|practice|doctor|law|businesses?)\b)"
+    + _BIZ,
+    r"\bfamily (?:reasons?|life|time|commitments?|obligations?|situation|needs|members?|leave|"
+    r"plans?|planning|circumstances|care|responsibilit\w+|balance)\b" + _BIZ + r"|^\W*family\W*$",
+    # age
+    r"\b(?:is|am|are|turn(?:s|ed|ing)|aged?|age of|about to be) (?:[1-7]\d|thirty|forty|fifty|"
+    r"sixty|seventy)\b(?= years? old|-years?-old|\W*$)",
+    r"\bage[ds]? (?:of )?[1-7]\d\b|\b(?:my|his|her|their) age\b(?! groups?)",
+    r"^\W*\d\d[ -]years?[ -]old\W*$",
+    r"\bin (?:my|his|her|their) (?:early |mid[ -]?|late )?(?:twent|thirt|fort|fift|sixt)ies",
+    r"\b(?:twenty|thirty|forty|fifty|sixty)[ -]?something\b|\btoo (?:old|young)\b",
+    r"\b(?:close to|near|nearing|approaching|before|until|reaching) retire\w*",
+    r"\bretir(?:es?|ing) in\b",
+    r"\b(?:older|younger) (?:worker|candidate|applicant|person)\b|\bbaby boomer\b|\bmillennial\b",
+    r"\b(?:my|his|her|their) date of birth\b|\b(?:was|is|am|were|i was) born in (?!the cloud)"
+    r"|^\W*born in (?!the cloud)",
+    # health and disability
+    r"(?<!cluster )(?<!data )(?<!system )(?<!service )(?<!pipeline )(?<!platform )(?<!account )"
+    r"(?<!customer )\bhealth (?:conditions?|issues?|problems?|reasons?|scare|concerns?)\b",
+    r"\b(?:my|his|her|their|own|poor|ill|mental) health\b(?! (?:care|plan|space|benefits))" + _BIZ,
+    r"\bmedical (?:condition|leave|issue|reason|appointment|treatment)s?\b" + _BIZ,
+    r"\b(?:sick leave|chronic(?:ally)? (?:ill(?:ness)?|pain|condition|disease|fatigue)|"
+    r"chemotherapy|in therapy|wheelchair|diagnosed with|burn(?:ed|t)?[- ]?out)\b",
+    r"\brecover(?:ing|ed|y) from (?:an? |the )?(?:\w+ )?"
+    r"(?:surgery|cancer|illness|injury|stroke|accident|operation|addiction)\b",
+    r"\b(?:has|have|having|had|with|my|his|her|their|managing|battling|beat) (?:\w+ )?"
+    + _ILLNESS + r"\b" + _BIZ,
+    r"\bdisabilit(?:y|ies)\b" + _BIZ,
+    r"\b(?:i am|i['\u2019]m|he is|she is|they are|candidate is|legally|partially|partly) "
+    r"(?:disabled|blind|deaf)\b|^\W*(?:is )?(?:disabled|deaf|blind)\W*$|\bis deaf\b",
+    r"\bdisabled (?:veteran|person|candidate|applicant)\b|\bhearing (?:loss|impaired)\b",
+    # religion
+    r"\b(?:muslim|islam(?:ic)?|jewish|judaism|hindu(?:ism)?|buddhis[tm]|catholic(?:ism)?|mormon|"
+    r"sikh|atheist|religio(?:n|us)|church|mosque|synagogue|sabbath|ramadan|christianity)\b" + _BIZ,
+    r"\b(?:is|am|are)(?: an?)?(?: \w+)? christian\b",
+    # race, ethnicity, national origin
+    r"\b(?:my|his|her|their|candidate['\u2019]s) race\b(?! conditions?)|\bracial\b|\bethnic\w*\b",
+    r"\b(?:african|asian|native|mexican)[- ]american\b",
+    r"\b(?:hispanic|latin[oax]|caucasian)\b" + _BIZ,
+    r"\b(?:biracial|mixed[- ]race)\b|\b(?:person|people|woman|man) of colou?r\b",
+    r"\b(?:is|am|are|as) (?:an? )?(?:black|white|asian)\b(?=\W*$| (?:man|woman|person|and)\b)",
+    r"\b(?:black|white|asian) (?:man|woman|candidate|applicant)\b",
+    r"\b(?:nationality|national origin|immigrants?|emigrated|immigrated|refugee|asylum)\b" + _BIZ,
+    r"\boriginally from\b|\bnative of\b|\bnative (?:\w+ )?speaker\b",
+    r"\b(?:my|his|her|their|strong|heavy|foreign|thick|slight) accent\b(?! colou?rs?)",
+    r"\b(?:is|am|are|as) (?:an? )?" + _DEMONYM
+    + r"\b(?=\W*$| (?:national|citizen|immigrant|origin|descent|background|heritage)\b)",
+    r"\b" + _DEMONYM + r" (?:national|immigrant|origin|descent|heritage)\b",
+    # gender, orientation
+    r"\b(?:is|am|are|as|being) (?:an? )?(?:only )?(?:\w+ )?(?:woman|man|female|male)\b"
+    r"(?![- ](?:team|led|in))",
+    r"\b(?:transgender|non-?binary|gender|pronouns?)\b" + _BIZ + r"(?![ -]+(?:split|trees?))",
+    r"\b(?:gay|lesbian|bisexual|queer|lgbt\w*|homosexual|heterosexual|same-sex)\b"
+    r"|\bsexual orientation\b",
+    # citizenship and visa type; needing sponsorship is a fair answer and stays
+    r"(?<!senior )\bcitizen(?:ship|s)?\b(?![ -]+(?:develop\w+|integrator\w*|scien\w+|engagement|"
+    r"services|portal|bank|reporting|analysts?|data)\b)",
+    r"\b(?:green[ -]?card|permanent resident|naturali[sz]ed|daca|stem opt|u\.?s\.? national)\b",
+    r"\b(?:work|student|spous\w+|dependent|tourist|investor|tn|eb-?\d|current|temporary) visa\b"
+    r"(?! sponsorship)|\bvisa (?:status|holder|type|class)\b",
+    r"\bon an? (?:\w+[- ]?)?visa\b",
+    r"\bh-?1-?b1?\b|\b(?:h-?4|f-?1|j-?1|l-?[12][ab]?|o-?1|e-?[23]|tn) (?:visa|status|holder)\b",
+    r"\bon (?:an? )?(?:h-?4|f-1|j-1|l-1[ab]?|o-1|e-3|tn)\b",
+    r"(?-i:\b(?:on|has|with) (?:OPT|CPT|EAD)\b)",
+]  # fmt: skip
+_TOPICS = re.compile("|".join(f"(?:{p})" for p in _PATTERNS), re.IGNORECASE)
+
+# Pay. Hopes are fine, so an amount counts only next to a sign that it is paid now or was paid.
+_TENS = r"(?:ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)"
+_DIGIT = r"(?:one|two|three|four|five|six|seven|eight|nine)"
+_WORDS = (  # "one seventy", "ninety five thousand", "a hundred and forty"; not a bare "twenty"
+    rf"(?:{_DIGIT} {_TENS}(?:[ -]{_DIGIT})?|{_TENS}(?:[ -]{_DIGIT})? (?:thousand|k)"
+    rf"|(?:an?|{_DIGIT}) hundred(?:(?: and)? {_TENS}(?:[ -]{_DIGIT})?)?)(?: thousand| k)?"
+)
+_AMOUNT = rf"(?:\$ ?\d[\d,.]*\d ?k?|\d{{2,3}},\d{{3}}|\d{{2,3}} ?k|\d{{3}}|{_WORDS})"
+_ABOUT = r"(?:(?:about|around|roughly|just|over|under|close to|at|on|is|was|of) )*"
+_PAY_END = (
+    r"(?=\W*$|[.;,)]| (?:now|currently|today|right now|base|total|an? (?:year|hour)|per |annually|"
+    r"plus|and|but|in|at|there|before|dollars?)\b)"
+)
+_PAY_NOUN = r"(?:salary|pay|comp|compensation|wages?|earnings|income)"
+_PAY = re.compile(
+    r"\b(?:current|currently|present|previous|past|last|former|prior|old) "
+    rf"(?:(?:base|total|annual) )?{_PAY_NOUN}\b"
+    r"(?! (?:expect|platform|system|tool|data|team|project|pipeline|software))"
+    rf"|\b(?:salary|pay) history\b"
+    rf"|(?<!to )(?<!would )(?<!could )\b(?:makes?|made|making|earns?|earned|earning|paid|"
+    rf"currently(?: (?:on|at|makes?|earns?|paid))?|now (?:on|at)|was (?:on|at)) {_ABOUT}{_AMOUNT}"
+    rf"{_PAY_END}"
+    rf"|\bup from {_ABOUT}{_AMOUNT}{_PAY_END}"
+    rf"|(?<![\w$,])(?<!for )(?<!want )(?<!wants )(?<!expects )(?<!expect )"
+    rf"{_AMOUNT} (?:now|currently|today|at present|right now)\b",
+    re.IGNORECASE,
+)
+
+_STRONG = re.compile(r"(\s*[;,\n]\s+|(?<=[a-z\d)]{2})[.!?]\s+)")
+_WEAK = re.compile(
+    r"(\s+(?:and|but|because|since|so|due to|given|while|although|though|compared (?:to|with)"
+    r"|as(?= an? )|(?=up from ))\s*\b)",
+    re.IGNORECASE,
+)
+# After a removed part, what follows "and" or "so" is kept only if it reads on its own.
+_STANDS_ALONE = re.compile(
+    r"(?:is |was |are )?(?:hop|want|look|expect|target|aim|seek|would|need|prefer|can\b|could|open|"
+    r"availab|able |based|liv|authori[sz]|no |does|will|plan|start|remote|hybrid|lead|build|work)",
+    re.IGNORECASE,
+)
+
+
+def mentions_protected(text: str) -> bool:
+    return bool(_TOPICS.search(text) or _PAY.search(text))
+
+
+def _keep(parts: list[str], clean) -> str:
+    """Join [clause, separator, clause, ...] again without the clauses `clean` empties."""
+    out = ""
+    for i in range(0, len(parts), 2):
+        kept = clean(parts[i])
+        if kept:
+            out += (parts[i - 1] if out else "") + kept
+    return out
+
+
+def _clean_clause(clause: str) -> str:
+    if not mentions_protected(clause):
+        return clause
+    dropped = False
+
+    def part(text: str) -> str:
+        nonlocal dropped
+        if mentions_protected(text) or (dropped and not _STANDS_ALONE.match(text)):
+            dropped = True
+            return ""
+        return text
+
+    return _keep(_WEAK.split(clause), part)
+
+
+def remove_protected(text: str) -> str:
+    """The text without the clauses that touch a protected topic; "" if nothing is left.
+
+    Text without such clauses comes back unchanged.
+    """
+    if not mentions_protected(text):
+        return text
+    body = re.sub(
+        r"\s*\([^()]*\)", lambda m: "" if mentions_protected(m.group()) else m.group(), text
+    )
+    out = _keep(_STRONG.split(body), _clean_clause).strip()
+    if mentions_protected(out):  # only visible across clauses, such as "married, with kids"
+        return ""
+    if out and text.rstrip()[-1] in ".!?" and out[-1] not in ".!?":
+        out += text.rstrip()[-1]
+    return out

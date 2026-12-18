@@ -3,7 +3,7 @@
 import re
 
 from app.interview.state import RoleView
-from app.roles.names import core_words
+from app.roles.names import core_words, join_words
 
 NEUTRAL_QUESTIONS = (
     "What else about your recent work would be good for me to know?",
@@ -66,16 +66,20 @@ def first_name(name: str) -> str | None:
 def _hidden_name(client_name: str) -> re.Pattern[str] | None:
     """The whole core name in any case, or its first two words as a name. Never one leading word.
 
-    A one-word name matches only with a capital, so "a stripe" is not "Stripe".
+    A one-word name matches with a capital or as stored, so "a stripe" is not "Stripe" and "eBay"
+    is found.
     """
     words = core_words(client_name)
     if not words:
         return None
-    sep = r"[^A-Za-z0-9]{0,3}"
-    capital = [f"{re.escape(w[0].upper())}(?i:{re.escape(w[1:])})" for w in words[:2]]
-    options = [sep.join(capital)]
+    real = [i for i, w in enumerate(words) if w != "and"]
+    first_two = words[: real[:2][-1] + 1]
+    options = [
+        join_words(first_two, lambda w: f"{re.escape(w[0].upper())}(?i:{re.escape(w[1:])})"),
+        join_words(first_two, re.escape),
+    ]
     if len(words) > 1:
-        options.append(f"(?i:{sep.join(re.escape(w) for w in words)})")
+        options.append(f"(?i:{join_words(words, re.escape)})")
     return re.compile(rf"(?<![A-Za-z0-9])(?:{'|'.join(options)})(?![a-z0-9])")
 
 

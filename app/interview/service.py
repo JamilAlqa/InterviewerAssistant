@@ -174,7 +174,8 @@ async def start_interview(
 ) -> tuple[Interview, Turn]:
     """Create the interview over the owner's open roles and save its first line. Commits.
 
-    If the candidate already has an interview in progress, returns that one with its last line.
+    If the candidate already has an interview in progress, returns that one with its last line,
+    switched to the requested mode.
     """
     candidate = await _lock_candidate(db, candidate_id)  # simultaneous starts take turns
     if candidate is None:
@@ -195,10 +196,12 @@ async def start_interview(
                 .limit(1)
             )
         ).one()
+        current.mode = mode
         await db.commit()  # releases the lock
         return current, Turn(text=line.text, phase=line.phase, done=False)
     roles = await _role_views(db, Role.owner_id == candidate.owner_id, Role.status == "open")
     if not roles:
+        await db.rollback()  # releases the lock
         raise NoOpenRolesError("there are no open roles to interview for")
     chunks = await _chunk_vecs(db, candidate.id)
     if len(roles) > MAX_ROLES:
@@ -248,6 +251,7 @@ async def run_turn(
     The interview row stays locked from load to commit, so simultaneous answers are taken one
     after the other; one that waits too long raises AnswerInProgressError. `last_seen_n` is the
     number of the last turn the candidate saw; if there is a newer one, StaleAnswerError is raised.
+    A refused answer rolls the session back.
     """
     if not text.strip():
         raise InvalidAnswerError("the answer is empty")
@@ -258,7 +262,9 @@ async def run_turn(
     if interview is None:
         raise LookupError(f"no interview {interview_id}")
     if interview.status != "in_progress":
-        raise InterviewFinishedError(f"this interview is {interview.status}")
+        status = interview.status
+        await db.rollback()  # the caller may keep the session: do not keep the row locked
+        raise InterviewFinishedError(f"this interview is {status}")
 
     received = datetime.now(UTC)
     candidate = await db.get_one(Candidate, interview.candidate_id, populate_existing=True)
@@ -270,6 +276,7 @@ async def run_turn(
     ).all()
     last = rows[-1]
     if last_seen_n is not None and last_seen_n != last.n:
+        await db.rollback()
         raise StaleAnswerError("there is a newer question than the one this answers")
     engine = InterviewEngine(
         llm,

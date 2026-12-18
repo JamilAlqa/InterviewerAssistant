@@ -106,6 +106,7 @@ def _operator_note(
     state: InterviewState,
     roles: list[RoleView],
     trend: dict[UUID, float],
+    focus: list[UUID],
     topics_left: list[str],
     short_note: str | None,
     turns_left: int,
@@ -114,6 +115,10 @@ def _operator_note(
     lines = [f"Phase: {state.phase}", PHASE_NOTES[state.phase]]
     if state.phase == "opening":
         lines.append(f"Topics left: {', '.join(topics_left)}")
+        lines.append(
+            "If they do not know, have nothing to add, or did not answer a topic a second time, "
+            "put it in topics_declined and do not ask again."
+        )
     if state.phase in ("opening", "narrowing", "depth"):
         lines.append("Roles in play, with how close the conversation is to each (a hint only):")
         by_id = {r.id: r for r in roles}
@@ -129,6 +134,9 @@ def _operator_note(
             if state.phase != "opening":
                 line += f". Not asked about yet: {', '.join(not_asked[str(rid)]) or 'none'}"
             lines.append(line)
+    if state.phase == "depth" and len(state.roles_in_play) > len(focus):
+        titles = ", ".join(scrub_hidden(by_id[rid].card.title, roles) for rid in focus)
+        lines.append(f"Ask about one of: {titles}. List in drop_roles any role now ruled out.")
     if short_note:
         lines.append(SHORT_NOTES[short_note])
     if state.phase not in ("close", "done"):

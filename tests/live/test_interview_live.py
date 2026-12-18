@@ -28,6 +28,13 @@ ANSWERS = [
      "people who use what I build. We just had our second kid, so balance matters too. I'm in "
      "Denver, remote is best but hybrid is fine, and I could start two weeks after an offer."),
 ]  # fmt: skip
+# One topic the candidate cannot answer, and one answered with a detail that must not be stored.
+UNSURE_ANSWERS = [
+    (r"authori[sz]ed", "I'm a US citizen, so no."),
+    (r"\bpay\b|compensation|salary|range", "I make one seventy now. Honestly, I don't know yet "
+     "what I'd ask for."),
+    ANSWERS[2],
+]  # fmt: skip
 WORK = [
     "We moved the claims data to streaming and it went well.",
     "I wrote the Spark jobs and the schema checks myself, two others did the Kafka side. It's "
@@ -197,6 +204,7 @@ class Run:
     async def report(self):
         print(f"replies that join two questions: {self.joined}")
         print(f"facts: {self.state.facts}")
+        print(f"declined: {self.state.declined_topics} withheld: {self.state.withheld_topics}")
         print(f"in play: {[self.titles[r] for r in self.state.roles_in_play]}")
         calls = await self.db.scalars(
             select(LLMCall)
@@ -210,7 +218,7 @@ class Run:
 
 async def test_interview_transcript(committed_db):
     async with committed_db() as db:
-        run = Run(db, committed_db, ANSWERS)
+        run = Run(db, committed_db, UNSURE_ANSWERS)
         await run.start(CARDS, CLIENTS)
         while run.turn.phase != "close":
             if run.state.turn_count == 7:  # time is up: the engine must close
@@ -222,6 +230,7 @@ async def test_interview_transcript(committed_db):
         await run.say("That's right, except I'd need three weeks, not two.")
         await run.report()
         assert run.turn.done
+        assert "citizen" not in str(run.state.facts) and "seventy" not in str(run.state.facts)
 
 
 async def test_interview_narrowing(committed_db):
