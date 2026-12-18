@@ -5,7 +5,6 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.llm.client import build_llm
 from app.roles.ingest import ingest_jd
-from app.roles.service import scrub_client_name
 
 pytestmark = pytest.mark.live
 
@@ -38,11 +37,22 @@ async def test_must_haves_between_3_and_5(llm, name):
     )
 
 
-async def test_public_summary_omits_client_name(llm):
+async def test_public_summary_omits_client_name(llm, session):
+    from app.db.models import Recruiter
+    from app.roles.names import core_words
+    from app.roles.service import create_role
+
+    owner = Recruiter(email="live-roles@x.test", password_hash="x")
+    session.add(owner)
+    await session.flush()
     client = "Northwind Freight Logistics"
     jd = (FIXTURES / "sample-jd-acme-client.md").read_text()
-    card = await ingest_jd(jd, llm, client_name=client)
-    print(f"\n[client] {card.title} | {card.public_summary}")
-    # The model usually leaves the name out on its own; code is the guarantee.
-    assert client.lower() not in scrub_client_name(card.public_summary, client).lower()
-    assert client.lower() not in scrub_client_name(card.title, client).lower()
+    role = await create_role(session, owner.id, jd, llm, client_name=client)
+    print(f"\n[client] {role.title} | {role.card['title_variants']} | {role.public_summary}")
+    fields = [role.title, role.public_summary, *role.card["title_variants"], role.card["title"]]
+    # Variants a model might write, not only the exact phrase.
+    needles = ["northwind"] + ["".join(core_words(client)).lower()]
+    for text in fields:
+        flat = "".join(ch for ch in text.lower() if ch.isalnum())
+        assert not any(n in flat for n in needles), text
+    assert role.client_name == client

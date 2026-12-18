@@ -5,7 +5,6 @@ derived from it when the role opens. Functions flush but never commit; the calle
 transaction.
 """
 
-import re
 import uuid
 
 from sqlalchemy import func, select
@@ -17,26 +16,6 @@ from app.llm.client import LLMClient
 from app.roles.ingest import ingest_jd
 from app.roles.schemas import Requirement, RoleCard
 
-CLIENT_PLACEHOLDER = "the client"
-
-
-def scrub_client_name(text: str, client_name: str) -> str:
-    """Replace the whole phrase, any case, wherever it stands as its own words."""
-    phrase = r"\s+".join(re.escape(p) for p in client_name.split())
-    return re.sub(rf"(?<!\w){phrase}(?!\w)", CLIENT_PLACEHOLDER, text, flags=re.IGNORECASE)
-
-
-def _scrubbed(card: RoleCard, client_name: str | None) -> RoleCard:
-    if not client_name or not client_name.strip():
-        return card
-    return card.model_copy(
-        update={
-            "title": scrub_client_name(card.title, client_name),
-            "title_variants": [scrub_client_name(t, client_name) for t in card.title_variants],
-            "public_summary": scrub_client_name(card.public_summary, client_name),
-        }
-    )
-
 
 async def create_role(
     db: AsyncSession,
@@ -45,7 +24,8 @@ async def create_role(
     llm: LLMClient,
     client_name: str | None = None,
 ) -> Role:
-    card = _scrubbed(await ingest_jd(jd_text, llm, client_name=client_name), client_name)
+    # ingest_jd guarantees the client name is absent from title, variants and public_summary.
+    card = await ingest_jd(jd_text, llm, client_name=client_name)
     role = Role(
         owner_id=owner_id,
         status="draft",
