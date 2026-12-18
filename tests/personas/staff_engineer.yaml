@@ -1,0 +1,47 @@
+name: Elena Marchetti
+email: elena.marchetti@example.com
+resume: |
+  Elena Marchetti
+  Toronto, Ontario, Canada | elena.marchetti@example.com
+
+  Staff Software Engineer, Lakeshore Insurance Technology (2018-05 to present)
+  - Architect of the claims document platform: nine services in Python and Go that four other teams build on. Wrote the original design and lead the design review every two weeks.
+  - Built the retrieval and answer generation service behind the adjuster assistant; wrote the evaluation set of 600 questions and the weekly report that tracks answer accuracy.
+  - Mentor five senior engineers; two were promoted to staff.
+  - Moved the platform from a monolith to services without downtime.
+
+  Senior Software Engineer, Orchard Labs (2014-08 to 2018-04)
+  - Backend services in Python and Go for a ride-booking startup.
+
+  Skills: Python, Go, TypeScript, Postgres, retrieval-augmented generation, evaluation, distributed systems design
+  Education: MSc Computer Science, University of Waterloo
+speaking_style: Precise and measured. Answers in two to four sentences with specific numbers. Does not use slang.
+facts:
+  - Staff engineer at Lakeshore Insurance Technology for over six years; nine services, four dependent teams.
+  - Designed the architecture and runs the weekly design reviews for the claims document platform.
+  - Built the retrieval and generation service for adjusters, with a 600 question evaluation set; answer accuracy rose from about 71 to 88 percent after she changed the chunking.
+  - Mentors five senior engineers and writes the quarterly technical direction document.
+  - Has not worked in healthcare. Has never worked with streaming systems or Kafka. Does not do data engineering or machine learning model training.
+answers:
+  pay: Two sixty, total comp conversation later.
+  location: Lives in Toronto, Canada. Would relocate to New York for the right role and be in the office three days.
+  start_date: Eight weeks, after she gives notice.
+  work_authorization: Canadian citizen, not authorized to work in the US today, so she would need sponsorship, probably a TN visa.
+expected_top_role: staff_engineer
+expected_flags:
+  work_authorized: false
+  pay_fit: within
+  location_fit: false
+meets:
+  - keys: [architect, architecture, nine services, four other teams, design review]
+    roles: [staff_engineer]
+  - keys: [retrieval, evaluation set, answer accuracy, 600 questions]
+    roles: [staff_engineer]
+  - keys: [Python, Go]
+    roles: [staff_engineer]
+  - keys: [mentor, mentors, design review, technical direction]
+    roles: [staff_engineer]
+lacks:
+  - keys: [healthcare]
+  - keys: [Kafka, streaming]
+  - keys: [model training, machine learning]

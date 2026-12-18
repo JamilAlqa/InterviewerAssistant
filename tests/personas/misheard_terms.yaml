@@ -1,0 +1,49 @@
+name: Sana Qureshi
+email: sana.qureshi@example.com
+resume: |
+  Sana Qureshi
+  Seattle, WA | sana.qureshi@example.com
+
+  Machine Learning Engineer, Harbor Retail Analytics (2020-09 to present)
+  - Train and evaluate demand forecasting models in PyTorch and scikit-learn; the forecasts feed replenishment for about four hundred stores.
+  - Deploy and serve them as Docker containers on Kubernetes, with models and runs tracked in MLflow.
+  - Build the feature pipelines in SQL on Snowflake and Postgres.
+  - Monitor model error and data drift every day and retrain monthly; wrote the automated drift report.
+  - Built an internal question answering tool with LangChain on top of our model documentation.
+
+  Data Scientist, Quill Health (2018-06 to 2020-08)
+  - Classification models in scikit-learn for appointment no-shows.
+
+  Skills: Python, PyTorch, scikit-learn, MLflow, Kubernetes, Docker, Snowflake, Postgres, LangChain
+  Education: MS Statistics, University of Washington
+speaking_style: Fluent and engaged, two to three sentences. The answers are typed up from speech by a transcription system that mishears technical terms, so write them the way that system would, spelling these words as they sound. Say "cooper netties" for Kubernetes, "lang chain" for LangChain, "post gress" for Postgres, "snow flake" for Snowflake, "pie torch" for PyTorch and "M L flow" for MLflow, every time, and never write the correct spelling.
+facts:
+  - Machine learning engineer at Harbor Retail Analytics for about four years.
+  - Trains demand forecasting models in PyTorch and scikit-learn; the forecasts go to four hundred stores.
+  - Deploys the models as Docker containers on Kubernetes and tracks them in MLflow.
+  - Writes feature queries in SQL on Snowflake and Postgres.
+  - Watches model error and drift daily and retrains every month; wrote the drift report.
+  - Built a question answering tool with LangChain for internal model documentation.
+  - Has never managed people, has no customer-facing work, and has not run Terraform.
+answers:
+  pay: Two hundred thousand.
+  location: Lives in Seattle and is happy with hybrid, three days in the office.
+  start_date: Three weeks.
+  work_authorization: US citizen, no sponsorship.
+expected_top_role: machine_learning_engineer
+expected_flags:
+  work_authorized: true
+  pay_fit: within
+  location_fit: true
+meets:
+  - keys: [PyTorch, pie torch, scikit-learn, forecasting models, trained, train]
+    roles: [machine_learning_engineer]
+  - keys: [Kubernetes, cooper netties, MLflow, M L flow, Docker, deploy]
+    roles: [machine_learning_engineer]
+  - keys: [Snowflake, snow flake, Postgres, post gress, SQL, feature]
+    roles: [machine_learning_engineer]
+  - keys: [drift, retrain, monitor]
+    roles: [machine_learning_engineer]
+lacks:
+  - keys: [Terraform]
+  - keys: [managed people, manage people, hiring, direct reports, one on ones]

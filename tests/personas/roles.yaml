@@ -1,0 +1,19 @@
+# The six invented roles every persona run is interviewed against. Clients are fictional.
+- slug: forward_deployed
+  file: roles/forward_deployed.md
+  client_name: Northwind Freight Systems
+- slug: platform_engineer
+  file: roles/platform_engineer.md
+  client_name: Alderline Bank
+- slug: staff_engineer
+  file: roles/staff_engineer.md
+  client_name: Tidewater Health Group
+- slug: data_engineer
+  file: roles/data_engineer.md
+  client_name: Kestrel Outdoor Co.
+- slug: machine_learning_engineer
+  file: roles/machine_learning_engineer.md
+  client_name: Meridian Grid Partners
+- slug: analytics_engineering_manager
+  file: roles/analytics_engineering_manager.md
+  client_name: Pinecrest Insurance

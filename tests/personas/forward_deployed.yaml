@@ -1,0 +1,54 @@
+name: Marcus Delgado
+email: marcus.delgado@example.com
+resume: |
+  Marcus Delgado
+  Austin, TX | marcus.delgado@example.com
+
+  Solutions Engineer, Fernhill Software (2020-04 to present)
+  - Lead implementations for mid-size retail and logistics customers: run kickoff and discovery sessions with operations managers, then build the integrations myself.
+  - Wrote Python and SQL tooling that loads customer order and inventory data from CSV exports and REST APIs into our platform, cleaning inconsistent fields along the way.
+  - Built a retrieval chat assistant over a customer's support articles with LangChain and Postgres; about two hundred support agents use it daily.
+  - Present progress to customer directors every two weeks.
+
+  Implementation Analyst, Brightpath Consulting (2017-06 to 2020-03)
+  - SQL reporting and Excel models for client finance teams.
+
+  Skills: Python, SQL, REST APIs, LangChain, Postgres, Docker (basic), Tableau
+  Education: BA Economics, University of Texas at Austin
+speaking_style: Friendly and chatty. Gives concrete examples from customer projects, two to three sentences. Now and then says "honestly", but most answers just start with the answer.
+facts:
+  - Works at Fernhill Software as a solutions engineer, about five years there, eight years in the field overall.
+  - Spends roughly half of the working time at customer sites or on calls with them.
+  - Built the retrieval assistant alone, with a part-time designer; the support agents at the customer use it every day and it cut their lookup time a lot.
+  - Wrote the integration that pulls orders from a customer's warehouse system through a REST API and cleans the inconsistent address fields.
+  - Has never run Kubernetes, has never used Terraform, and has never built Spark jobs. Docker only for running things locally.
+  - Has never managed anyone.
+  - Likes the customer side of the work most and wants to do more building and less selling.
+answers:
+  pay: Hoping for around two fifteen, and would be flexible for the right role.
+  location: Lives in Austin, hybrid is great, happy to travel a few weeks a quarter.
+  start_date: Four weeks after an offer.
+  work_authorization: US citizen, no sponsorship needed.
+expected_top_role: forward_deployed
+expected_flags:
+  work_authorized: true
+  pay_fit: above
+  location_fit: true
+meets:
+  - keys: [customer, discovery, stakeholders, operations managers]
+    note: customer-facing scoping and delivery
+    roles: [forward_deployed]
+  - keys: [Python, SQL]
+    note: production Python and SQL
+    roles: [forward_deployed]
+  - keys: [REST API, REST APIs, integration, integrations]
+    note: third-party integrations and messy data
+    roles: [forward_deployed]
+  - keys: [LangChain, retrieval, chat assistant]
+    note: shipped LLM feature
+    roles: [forward_deployed]
+lacks:
+  - keys: [Kubernetes, k8s]
+  - keys: [Terraform, infrastructure as code]
+  - keys: [Spark]
+  - keys: [managed people, manage people, hiring, direct reports, one on ones]

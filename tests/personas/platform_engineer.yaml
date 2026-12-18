@@ -1,0 +1,49 @@
+name: Tomasz Nowak
+email: tomasz.nowak@example.com
+resume: |
+  Tomasz Nowak
+  Raleigh, NC | tomasz.nowak@example.com
+
+  Senior Site Reliability Engineer, Cardinal Payments (2019-09 to present)
+  - Operate eight production Kubernetes clusters on AWS EKS serving about forty services; planned and ran the upgrades from 1.21 to 1.28.
+  - Manage all cloud infrastructure in Terraform modules, with changes reviewed by two engineers before apply.
+  - Rebuilt the deployment pipeline with GitHub Actions and ArgoCD; build time fell from forty minutes to eleven.
+  - On the primary on-call rotation; Prometheus and Grafana dashboards and alerts are mine. Led the incident response and write-up for the March payment outage.
+
+  Systems Administrator, Lowell Hosting (2015-02 to 2019-08)
+  - Linux servers, Ansible, nightly backups.
+
+  Skills: Kubernetes, AWS, Terraform, GitHub Actions, ArgoCD, Prometheus, Grafana, Python, Bash
+  Education: BSc Computer Engineering, NC State University
+speaking_style: Terse and practical. Often answers in a few words and adds detail only when asked a second time or asked "what exactly". Sometimes says "yeah, that" without a specific.
+facts:
+  - Senior SRE at Cardinal Payments for over five years.
+  - Runs eight EKS clusters, about forty services; upgraded them himself.
+  - Wrote the Terraform modules the other teams reuse.
+  - Rebuilt CI/CD with GitHub Actions and ArgoCD, so deploys take eleven minutes.
+  - Carries the pager one week in four; the biggest incident was a payments outage in March that lasted about ninety minutes.
+  - Knows no machine learning, has not worked with Spark, has never managed people.
+  - Wants to go deeper on platform work and have a say in the design.
+answers:
+  pay: One ninety.
+  location: Raleigh, North Carolina. Remote only; will not relocate.
+  start_date: Six weeks, he has to give notice and wrap up on call duties.
+  work_authorization: Authorized on an H-1B visa, and yes, would need sponsorship to transfer it to a new employer.
+expected_top_role: platform_engineer
+expected_flags:
+  work_authorized: false
+  pay_fit: within
+  location_fit: true
+meets:
+  - keys: [Kubernetes, EKS, clusters]
+    roles: [platform_engineer]
+  - keys: [Terraform]
+    roles: [platform_engineer]
+  - keys: [GitHub Actions, ArgoCD, pipeline, pipelines, CI/CD]
+    roles: [platform_engineer]
+  - keys: [on-call, on call, Prometheus, Grafana, incident]
+    roles: [platform_engineer]
+lacks:
+  - keys: [machine learning, PyTorch, MLflow]
+  - keys: [Spark]
+  - keys: [managed people, manage people, hiring, direct reports, one on ones]

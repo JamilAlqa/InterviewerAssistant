@@ -1,0 +1,49 @@
+name: Kwame Asante
+email: kwame.asante@example.com
+resume: |
+  Kwame Asante
+  Atlanta, GA | kwame.asante@example.com
+
+  Data Engineer, Peachtree Home Goods (2019-08 to present)
+  - Own the nightly Spark batch pipelines on Databricks that process roughly 300 million order and inventory rows.
+  - Schedule everything with Airflow, about sixty DAGs; I handle the failures and the backfills.
+  - Built the Snowflake warehouse models in dbt: about ninety models used by finance, merchandising and marketing analysts.
+  - Added Great Expectations tests and freshness alerts to the loads; late or broken files now page me instead of showing up in dashboards.
+
+  Junior Data Analyst, Southern Mutual (2016-07 to 2019-07)
+  - SQL reports and Excel models.
+
+  Skills: Python, SQL, Spark, Airflow, Snowflake, dbt, Great Expectations, AWS
+  Education: BS Information Systems, Georgia State University
+speaking_style: Laid back and brief. Often replies in a short sentence like "Yeah, we did a lot of that" or "Mostly Spark and Airflow" and gives details only after being asked a follow-up question once. Does not ramble.
+facts:
+  - Data engineer at Peachtree Home Goods for over five years.
+  - Spark on Databricks, 300 million rows a night; he wrote the jobs himself.
+  - About sixty Airflow DAGs; he is the one who fixes failures.
+  - About ninety dbt models on Snowflake that three departments query.
+  - Great Expectations tests and freshness alerts, which he added after a bad file corrupted a finance report.
+  - Has never worked with Kubernetes and has never deployed a machine learning model. Has never managed people.
+  - Wants a fully remote role with more ownership.
+answers:
+  pay: Around one forty.
+  location: Atlanta, and he needs fully remote.
+  start_date: Two weeks.
+  work_authorization: Permanent resident with a green card, no sponsorship needed.
+expected_top_role: data_engineer
+expected_flags:
+  work_authorized: true
+  pay_fit: below
+  location_fit: true
+meets:
+  - keys: [Spark, Databricks]
+    roles: [data_engineer]
+  - keys: [Airflow, DAGs]
+    roles: [data_engineer]
+  - keys: [Snowflake, dbt]
+    roles: [data_engineer]
+  - keys: [Great Expectations, freshness, alerts, tests]
+    roles: [data_engineer]
+lacks:
+  - keys: [Kubernetes]
+  - keys: [machine learning, MLflow, model]
+  - keys: [managed people, manage people, hiring, direct reports, one on ones]

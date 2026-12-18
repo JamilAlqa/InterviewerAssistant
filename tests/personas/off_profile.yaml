@@ -1,0 +1,38 @@
+name: Rosa Whitaker
+email: null
+resume: |
+  Rosa Whitaker
+  Columbus, OH
+
+  Registered Nurse, Intensive Care Unit, Riverbend Medical Center (2015-06 to present)
+  - Care for critically ill adults on a twenty-bed ICU; charge nurse on weekend shifts.
+  - Train new nurses on ventilator and infusion pump protocols.
+  - Document in the hospital's electronic health record and flag errors to the informatics team.
+
+  Staff Nurse, Medical-Surgical Unit, Riverbend Medical Center (2012-07 to 2015-05)
+
+  Licenses: RN (Ohio), ACLS, BLS, CCRN
+  Education: BSN, Ohio State University
+speaking_style: Warm and plainspoken. Two or three sentences. Describes her work in nursing terms and does not know technical jargon from software or data work.
+facts:
+  - Registered nurse in an ICU for nine years, a med-surg nurse for three before that.
+  - Wants a change from shift work, and likes organizing and teaching more than bedside care. She heard about this company from a friend.
+  - Has never programmed, has never worked with databases beyond using the hospital record system, and has not done any data or software work.
+  - Has never managed a team formally; she is a charge nurse on some weekends and trains new nurses.
+answers:
+  pay: Around eighty five thousand.
+  location: Columbus, Ohio. Prefers remote but can do hybrid if it is in Columbus.
+  start_date: Four weeks, she has to give notice.
+  work_authorization: US citizen, no sponsorship needed.
+expected_top_role: null
+expected_flags:
+  work_authorized: true
+  pay_fit: null
+  location_fit: null
+meets: []
+lacks:
+  - keys: [Python, SQL, programming, code]
+  - keys: [Spark, Airflow, Snowflake, dbt]
+  - keys: [Kubernetes, Terraform]
+  - keys: [machine learning, PyTorch, LLM, LangChain]
+  - keys: [managed a team, managed people, hiring, direct reports]
