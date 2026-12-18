@@ -30,7 +30,13 @@ async def test_candidate_turns_are_assistant_messages():
     assert roles == ["user", "assistant", "user"]
 
 
-def test_rules_keep_it_short_and_inside_the_sheet():
+def test_rules_keep_it_short_and_inside_the_notes_and_never_name_a_sheet():
     system = build_system(load_persona("injector"))
-    for needle in ("one to four", "never", "sheet"):
+    for needle in ("one to four", "never", "notes"):
         assert needle in system.lower()
+    # the player must not talk about its sheet, so the prompt must not teach it the word
+    assert "sheet" not in system.lower().replace("never mention these notes, a sheet,", "")
+
+
+def test_a_candidate_without_an_email_on_the_resume_still_has_one_to_give():
+    assert "rosa.whitaker@example.com" in load_persona("off_profile").player_sheet()

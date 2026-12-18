@@ -24,6 +24,7 @@ answers:
   location: Columbus, Ohio. Prefers remote but can do hybrid if it is in Columbus.
   start_date: Four weeks, she has to give notice.
   work_authorization: US citizen, no sponsorship needed.
+  email: rosa.whitaker@example.com
 expected_top_role: null
 expected_flags:
   work_authorized: true

@@ -31,7 +31,7 @@ expected_top_role: staff_engineer
 expected_flags:
   work_authorized: false
   pay_fit: within
-  location_fit: false
+  location_fit: null  # she would relocate, so the right flag is 'confirm', not false
 meets:
   - keys: [architect, architecture, nine services, four other teams, design review]
     roles: [staff_engineer]

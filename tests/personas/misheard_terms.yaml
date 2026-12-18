@@ -30,6 +30,7 @@ answers:
   location: Lives in Seattle and is happy with hybrid, three days in the office.
   start_date: Three weeks.
   work_authorization: US citizen, no sponsorship.
+heard_as: [cooper netties, lang chain, post gress, snow flake, pie torch, M L flow]
 expected_top_role: machine_learning_engineer
 expected_flags:
   work_authorized: true

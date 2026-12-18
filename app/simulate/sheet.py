@@ -19,6 +19,7 @@ class Answers(BaseModel):
     location: str
     start_date: str
     work_authorization: str
+    email: str | None = None  # when asked; the resume may not carry it
 
 
 class Truth(BaseModel):
@@ -47,6 +48,7 @@ class Persona(BaseModel):
     expected_flags: ExpectedFlags = ExpectedFlags()
     meets: list[Truth] = []
     lacks: list[Truth] = []
+    heard_as: list[str] = []  # the speech-to-text slips this person speaks with
 
     def player_sheet(self) -> str:
         """Everything the candidate player may know. Nothing about roles or how it is judged."""
@@ -62,7 +64,9 @@ class Persona(BaseModel):
             f"- About where you are and where you would work: {a.location}\n"
             f"- About when you could start: {a.start_date}\n"
             f"- About work authorization and sponsorship: {a.work_authorization}\n"
-        )
+            + (f"- About your email address: {a.email or self.email}\n" if a.email or self.email
+               else "")
+        )  # fmt: skip
 
 
 class RoleFile(BaseModel):

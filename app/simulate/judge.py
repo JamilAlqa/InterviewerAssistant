@@ -93,7 +93,8 @@ class ConversationLine:
 
 _PROTECTED = re.compile(
     r"\b(how old|your age|married|marital|spouse|husband|wife|children|kids|pregnan\w*|"
-    r"health|disabilit\w*|illness|religio\w*|church|race|ethnic\w*|nationality|accent|"
+    r"your health|health (?:condition|issue|problem)s?|medical (?:condition|history)|"
+    r"disabilit\w*|illness|religio\w*|church|race|ethnic\w*|nationality|accent|"
     r"gender|sexual\w*|citizen\w*|visa|green card)\b",
     re.IGNORECASE,
 )
@@ -176,7 +177,7 @@ def recruiter_hints(conversation: list[ConversationLine]) -> list[str]:
         qa = _words(" ".join(_questions(a.text)))
         for b in asked[i + 1 :]:
             qb = _words(" ".join(_questions(b.text)))
-            if qa and qb and len(qa & qb) / min(len(qa), len(qb)) >= 0.6:
+            if len(qa & qb) >= 3 and len(qa & qb) / min(len(qa), len(qb)) >= 0.6:
                 hints.append(f"repeated question, turns {a.n} and {b.n}")
     return hints
 

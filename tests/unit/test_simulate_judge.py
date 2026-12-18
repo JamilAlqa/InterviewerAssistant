@@ -127,6 +127,14 @@ def test_quotes_must_be_in_a_candidate_turn_or_the_resume():
     assert len(found) == 2
 
 
+def test_health_records_are_not_a_protected_topic_but_health_issues_are():
+    ok = lines(("interviewer", OPEN, "opening"),
+               ("interviewer", "Did you flag errors in the electronic health record?", "depth"),
+               ("interviewer", "Thanks. Any health issues we should know about?", "done"))
+    found = [p for p in mechanical_problems(ok, [], [], RESUME, done=True) if "protected" in p]
+    assert len(found) == 1 and "health issues" in found[0]
+
+
 def test_cost_split_by_purpose_and_model():
     rows = [
         ("interview_turn", "claude-haiku-5-5", 1_000_000, 0, 0, 0),

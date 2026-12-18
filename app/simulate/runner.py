@@ -115,6 +115,7 @@ class RunResult:
     top_tied: bool = False
     flags: list[tuple[str, object, object, bool]] = field(default_factory=list)
     candidate_turns: int = 0
+    misheard_quotes: int = 0  # evidence quotes that contain a speech-to-text slip
     minutes_reading: float = 0.0
     replies: ReplyStats = field(default_factory=lambda: ReplyStats(0, 0.0, 0.0, 0.0))
 
@@ -280,6 +281,8 @@ def _judge(result: RunResult) -> None:
         done=result.done,
     )  # fmt: skip
     result.hints = recruiter_hints(result.conversation)
+    slips = [s.lower() for s in p.heard_as]
+    result.misheard_quotes = sum(1 for _, _, q in evidence if any(s in q.lower() for s in slips))
     if result.matches:
         result.top_slug, result.top_ok, result.top_tied = top_role_result(
             result.scores, p.expected_top_role
@@ -375,6 +378,8 @@ def render_report(r: RunResult) -> str:
     out.append(f"scores: {r.scores}")
     if p.expected_top_role is None:
         out.append(f"no role above zero: {r.off_profile_ok}")
+    if p.heard_as:
+        out.append(f"evidence quotes that contain a misheard term: {r.misheard_quotes}")
     out.append("mechanical problems: " + ("none" if not r.problems else ""))
     out += [f"   - {x}" for x in r.problems]
     out.append("hints for the recruiter read (by rule): " + ("none" if not r.hints else ""))
