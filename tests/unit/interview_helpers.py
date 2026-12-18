@@ -1,5 +1,6 @@
 """Shared builders for the interview tests: invented roles, profiles and scripted decisions."""
 
+import hashlib
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -56,18 +57,38 @@ def unit(i: int, dim: int = 1024) -> list[float]:
     return [1.0 if k == i else 0.0 for k in range(dim)]
 
 
-def decision(reply="Thanks. What did you build there?", **kw) -> TurnDecision:
+PLAIN = "Thanks. What did you build there?"
+
+
+def vary(script: list) -> list:
+    """The script with a different question in each plain decision: the engine has the model write
+    a question again that was asked before."""
+    out = []
+    for n, d in enumerate(script):
+        if isinstance(d, TurnDecision) and d.reply == PLAIN:
+            subject = hashlib.sha256(str(n).encode()).hexdigest()[:24]
+            d = d.model_copy(update={"reply": f"Thanks. What about {subject}?"})
+        out.append(d)
+    return out
+
+
+def decision(reply=PLAIN, **kw) -> TurnDecision:
     facts = [Fact(key=k, value=v) for k, v in kw.pop("facts", {}).items()]
     base = dict(
         topics_covered=[], topics_declined=[], drop_roles=[], improper_request=False,
-        ask_about="", open_question=True, must_haves_asked=[], ready_to_close=False,
+        nothing_more_on=[], ask_about="", open_question=True, must_haves_asked=[],
+        ready_to_close=False,
     )  # fmt: skip
     return TurnDecision(reply=reply, facts=facts, **(base | kw))
 
 
 def covers(*topics: str) -> dict:
     """Decision arguments for topics that were answered: each needs a fact to count."""
-    return dict(topics_covered=list(topics), facts={t: f"said {t}" for t in topics})
+    said = {
+        "location_work_model": "Denver, hybrid",
+        "work_authorization": "authorized to work in the US",
+    }
+    return dict(topics_covered=list(topics), facts={t: said.get(t, f"said {t}") for t in topics})
 
 
 def role_ids(n: int) -> list[uuid.UUID]:

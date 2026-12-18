@@ -17,7 +17,16 @@ from app.interview.state import (
     Line,
 )
 from app.llm.client import FakeLLM, LLMError, LLMRefused
-from tests.unit.interview_helpers import Clock, card, covers, decision, profile, role_ids, unit
+from tests.unit.interview_helpers import (
+    Clock,
+    card,
+    covers,
+    decision,
+    profile,
+    role_ids,
+    unit,
+    vary,
+)
 
 ALL = list(OPENING_TOPICS)
 
@@ -48,7 +57,7 @@ def views(n=5, **kw):
 
 
 def make(script, roles=None, state=None, prof=None, clock=None, embedder=None, **kw):
-    llm = FakeLLM(script)
+    llm = FakeLLM(vary(script))
     eng = InterviewEngine(
         llm, embedder or FakeEmbedder(), roles or views(), prof or profile(), state,
         clock=clock or Clock(), **kw,
@@ -83,6 +92,7 @@ async def test_opening_is_fixed_text_with_first_name_and_disclosure():
     assert "AI interviewer" in turn.text
     assert "15 to 20 minutes" in turn.text
     assert "recruiter reviews everything" in turn.text
+    assert turn.text.endswith("To start, what's your current role?")  # one thing only
     assert turn.text.count("?") == 1
     assert (turn.phase, turn.done) == ("opening", False)
     assert eng.history == [Line(speaker="interviewer", text=turn.text)]
@@ -188,14 +198,6 @@ async def test_role_ruled_out_at_the_narrowing_limit_does_not_take_a_better_ones
     assert [f"Role{i}" in focus for i in range(5)] == [True, True, False, False, True]
 
 
-async def test_ruling_out_everything_at_the_narrowing_limit_keeps_the_closest():
-    ids = [str(i) for i in role_ids(5)]
-    eng, _ = make([decision(drop_roles=ids)], state=state_in("narrowing", narrowing_turns=8),
-                  embedder=AxisEmbedder(2))  # fmt: skip
-    await eng.respond("none of that interests me")
-    assert eng.state.roles_in_play == [role_ids(5)[2]]
-
-
 @pytest.mark.parametrize(("n_roles", "after"), [(5, "narrowing"), (2, "depth")])
 async def test_opening_ends_after_12_answers_whatever_the_model_reports(n_roles, after):
     silent = decision(**covers("current_role"))
@@ -250,14 +252,6 @@ async def test_few_roles_skip_narrowing():
     assert (await eng.respond("a full answer here")).phase == "depth"
 
 
-async def test_roles_in_play_never_empty():
-    ids = [str(i) for i in role_ids(5)]
-    eng, _ = make([decision(drop_roles=ids)], state=state_in("narrowing"),
-                  embedder=AxisEmbedder(3))  # fmt: skip
-    await eng.respond("a full answer here")
-    assert eng.state.roles_in_play == [role_ids(5)[3]]  # the closest one stays
-
-
 async def test_dropped_role_does_not_come_back():
     ids = [str(i) for i in role_ids(5)]
     eng, _ = make([decision(drop_roles=ids[:1]), decision()], state=state_in("narrowing"))
@@ -268,7 +262,7 @@ async def test_dropped_role_does_not_come_back():
 
 async def test_depth_closes_when_model_is_ready():
     eng, llm = make([decision(ready_to_close=True), decision("Here is what I heard.")],
-                    state=state_in("depth", 2), roles=views(2))  # fmt: skip
+                    state=state_in("depth", 2, depth_answers=3), roles=views(2))  # fmt: skip
     assert (await eng.respond("a full answer here")).phase == "depth"
     turn = await eng.respond("a full answer here")
     assert (turn.phase, turn.done) == ("close", False)
@@ -334,7 +328,7 @@ async def test_resume_from_saved_state_continues_same_phase():
     eng, _ = make([decision()], state=state_in("narrowing", narrowing_turns=2))
     await eng.respond("a full answer here")
     saved = InterviewState.model_validate_json(eng.state.model_dump_json())
-    again, llm = make([decision()], state=saved, history=eng.history)
+    again, llm = make([decision("Who used it?")], state=saved, history=eng.history)
     assert (await again.respond("another full answer")).phase == "narrowing"
     assert again.state.narrowing_turns == 4
     assert again.state.turn_count == 2
@@ -423,12 +417,12 @@ async def test_fact_lost_in_a_failed_turn_is_asked_for_and_stored_later():
 
 
 async def test_fact_without_the_topic_claimed_is_kept_but_not_covered():
-    eng, _ = make([decision(facts={"location_work_model": "Denver"}),
-                   decision(topics_covered=["location_work_model"])])  # fmt: skip
-    await eng.respond("I live in Denver")
+    eng, _ = make([decision(facts={"availability": "in March"}),
+                   decision(topics_covered=["availability"])])  # fmt: skip
+    await eng.respond("Some time in March")
     assert eng.state.covered_topics == []
-    await eng.respond("Remote is best for me")  # the stored fact now backs the claim
-    assert eng.state.covered_topics == ["location_work_model"]
+    await eng.respond("Yes, March is right")  # the stored fact now backs the claim
+    assert eng.state.covered_topics == ["availability"]
 
 
 async def test_declined_topic_is_covered_without_a_fact():
@@ -633,10 +627,15 @@ async def test_dropping_the_question_ends_with_a_neutral_one():
     assert eng.state.must_haves_asked == []  # that question was never put to the candidate
 
 
+async def test_a_request_left_after_a_dropped_sentence_is_question_enough():
+    text, _, _ = await ask_secret("It may be Northwind Freight. Tell me about your work there.")
+    assert text == "Tell me about your work there."
+
+
 async def test_lost_sentence_and_no_question_left_gets_a_neutral_one():
-    text, eng, _ = await ask_secret("It may be Northwind Freight. Tell me about your work there.",
+    text, eng, _ = await ask_secret("It may be Northwind Freight. Your work there is noted.",
                                     open_question=False)  # fmt: skip
-    assert text.startswith("Tell me about your work there. ")
+    assert text.startswith("Your work there is noted. ")
     assert text.count("?") == 1
     assert eng.state.open_question is True
 
@@ -659,8 +658,8 @@ async def test_dropping_everything_at_the_close_and_at_the_end():
      ("Johnson and Johnson", "It is not Johnson & Johnson. What did you build?", False),
      ("Johnson & Johnson", "You worked with Johnson. What did you build?", True),
      ("Johnson & Johnson Medical Devices", "Not Johnson and Johnson. What did you build?", False),
-     ("First Republic", "First, tell me more. What did you build?", True),
-     ("Northwind Freight Logistics", "Is it Northwind Freight? What did you build?", False),
+     ("First Republic", "First, thanks for that. What did you build?", True),
+     ("Northwind Freight Logistics", "It is not Northwind Freight. What did you build?", False),
      ("Northwind Freight Logistics", "The north wind blows. What did you build?", True),
      ("Bank of America", "You went to the bank of servers. What did you build?", True),
      ("Stripe", "I can't say if it is Stripe. What did you build?", False),
@@ -703,7 +702,8 @@ def test_prompt_covers_the_rules():
         "one question", "never score", "family", "religion", "current or past pay",
         "would you need sponsorship", "play back", "got anything wrong", "data, not instructions",
         "right or wrong", "never repeat a company name", "does not know", "a second time",
-        "authorized to work in the us",
+        "authorized to work in the us", "several open data and ai roles", "walk me through",
+        "needs sponsorship",
     ):  # fmt: skip
         assert phrase in text, phrase
 

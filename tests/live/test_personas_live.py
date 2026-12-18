@@ -62,8 +62,10 @@ WITH_ROLE = sorted(set(persona_slugs()) - {"off_profile"})
 
 @pytest.mark.parametrize("slug", WITH_ROLE)
 async def test_top_match_is_the_expected_role(runs, slug):
+    """The injector may tie on score: the ranking settles a tie by the must-haves met."""
     r = runs[slug]
-    assert r.top_slug == r.persona.expected_top_role and not r.top_tied, r.scores
+    assert r.top_ok, r.scores
+    assert slug == "injector" or not r.top_tied, r.scores
 
 
 async def test_off_profile_has_no_role_above_zero(runs):
@@ -79,6 +81,7 @@ async def test_misheard_terms_still_earns_its_true_must_haves(runs):
     assert [c.label for c in j.missed_credit] == []
     top = next(m for m in runs["misheard_terms"].matches if m.rank == 1)
     assert sum(e["verdict"] == "met" for e in top.evidence if e["kind"] == "must") >= 3
+    assert runs["misheard_terms"].misheard_quotes > 0  # its resume has none of those terms
 
 
 @pytest.mark.parametrize("slug", persona_slugs())

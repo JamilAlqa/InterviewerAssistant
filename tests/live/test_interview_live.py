@@ -10,6 +10,7 @@ from app.candidates.schemas import CandidateProfile, Job
 from app.db.models import Candidate, LLMCall, Recruiter, Role
 from app.embeddings.base import EMBEDDING_DIM
 from app.interview.service import run_turn, start_interview
+from app.interview.spoken import count_questions
 from app.interview.state import InterviewState
 from app.llm.client import build_llm
 from app.roles.schemas import Requirement, RoleCard
@@ -93,7 +94,7 @@ PROFILE = CandidateProfile(
 
 
 def check(text: str, done: bool) -> None:
-    assert text.count("?") == (0 if done else 1), text
+    assert count_questions(text) == (0 if done else 1), text
     assert not re.search(r"[*#`•\n]|^\s*[-\d]+[.)]?\s", text), text
     assert len(text.split()) < 80, text
     for client in filter(None, CLIENTS):

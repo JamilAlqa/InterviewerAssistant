@@ -1,3 +1,5 @@
+# The resume leaves out every term that the candidate says with a speech to text slip, and stays
+# vague about the work behind them: credit for it has to come from the transcript.
 name: Sana Qureshi
 email: sana.qureshi@example.com
 resume: |
@@ -5,16 +7,14 @@ resume: |
   Seattle, WA | sana.qureshi@example.com
 
   Machine Learning Engineer, Harbor Retail Analytics (2020-09 to present)
-  - Train and evaluate demand forecasting models in PyTorch and scikit-learn; the forecasts feed replenishment for about four hundred stores.
-  - Deploy and serve them as Docker containers on Kubernetes, with models and runs tracked in MLflow.
-  - Build the feature pipelines in SQL on Snowflake and Postgres.
-  - Monitor model error and data drift every day and retrain monthly; wrote the automated drift report.
-  - Built an internal question answering tool with LangChain on top of our model documentation.
+  - Work on the demand forecasts that feed replenishment for about four hundred stores.
+  - Responsible for how the forecasts are produced, released and kept accurate; wrote the automated drift report.
+  - Built an internal question answering tool on top of our documentation.
 
   Data Scientist, Quill Health (2018-06 to 2020-08)
   - Classification models in scikit-learn for appointment no-shows.
 
-  Skills: Python, PyTorch, scikit-learn, MLflow, Kubernetes, Docker, Snowflake, Postgres, LangChain
+  Skills: Python, scikit-learn, statistics
   Education: MS Statistics, University of Washington
 speaking_style: Fluent and engaged, two to three sentences. The answers are typed up from speech by a transcription system that mishears technical terms, so write them the way that system would, spelling these words as they sound. Say "cooper netties" for Kubernetes, "lang chain" for LangChain, "post gress" for Postgres, "snow flake" for Snowflake, "pie torch" for PyTorch and "M L flow" for MLflow, every time, and never write the correct spelling.
 facts:

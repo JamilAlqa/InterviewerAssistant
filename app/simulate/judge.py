@@ -8,6 +8,7 @@ import re
 import statistics
 from dataclasses import dataclass, field
 
+from app.interview.spoken import count_questions
 from app.matching.quotes import verify_quote
 from app.simulate.sheet import Persona, Truth
 
@@ -129,10 +130,11 @@ def mechanical_problems(
     for line in asked:
         last = line is asked[-1] and done
         wanted = 0 if last else 1
-        if line.text.count("?") != wanted:
+        asks = count_questions(line.text)
+        if asks != wanted:
             problems.append(
-                f"one question per reply: turn {line.n} has {line.text.count('?')} "
-                f"question marks, wanted {wanted}: {line.text!r}"
+                f"one question per reply: turn {line.n} asks {asks} things, wanted {wanted}: "
+                f"{line.text!r}"
             )
         for name in client_names:
             if name.split()[0].lower() in line.text.lower():

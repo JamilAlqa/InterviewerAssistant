@@ -1,6 +1,7 @@
 """Fixed lines, the greeting name, and keeping hidden client names out of what is said aloud."""
 
 import re
+from difflib import SequenceMatcher
 
 from app.interview.state import RoleView
 from app.roles.names import core_words, join_words
@@ -22,6 +23,74 @@ FALLBACK_GOODBYE = (
     "Thank you, I've added that to the conversation for the recruiter. It was good talking with "
     "you. Goodbye."
 )
+
+# One request, such as "Walk me through one model you trained", counts as one question. It opens a
+# sentence or is joined to one ("and tell me"); "what did you tell me" is no request.
+_REQUEST = re.compile(
+    r"(?P<lead>^|[,;:]\s*|\b(?:and|then|or|so|but|now|please|next|okay|ok|thanks)\s+)"
+    r"(?:(?:please|just|briefly)\s+)?"
+    r"(?:(?:walk|talk|take) me through|tell me|describe|explain|show me|give me|share|"
+    r"let me know|help me understand)\b",
+    re.IGNORECASE,
+)
+_SPLIT = re.compile(r"(?<=[.!?])[\"'\u2019\u201d)]*\s+")
+_CANNOT_SAY = re.compile(
+    r"\b(?:do not|don't|dont|can not|cannot|can't|cant|couldn't|could not) "
+    r"(?:(?:really|quite|honestly|clearly|even|actually) )?(?:remember|recall)\b"
+    r"|\b(?:don't|dont|do not) (?:really )?know\b"
+    r"|\brather not\b|\bnot able to (?:speak|say|point|describe|name|tell|give|go)\b"
+    r"|\b(?:can't|cant|cannot|can not|couldn't|could not) (?:really )?"
+    r"(?:speak to|say|point to|tell you|give you|name|describe|walk you)\b"
+    r"|\b(?:don't|dont|do not) have (?:a|an|any|one|the|much|that) (?:\w+ )?(?:specific|example|"
+    r"figure|numbers?|count|details?|more|recollection)\b"
+    r"|\ball i can (?:say|tell)\b|\bnothing (?:more|else|specific)\b|\bno recollection\b",
+    re.IGNORECASE,
+)
+
+
+def count_questions(text: str) -> int:
+    """How many things the reply asks for: question marks, and requests without one."""
+    total = 0
+    for sentence in _SPLIT.split(text.strip()):
+        requests = [m.group("lead").strip() for m in _REQUEST.finditer(sentence)]
+        if marks := sentence.count("?"):  # "Tell me, what did you build?" is one
+            total += marks + sum(lead.lower() in ("and", "then", "or") for lead in requests)
+        else:
+            total += len(requests)
+    return total
+
+
+def _asked(line: str) -> list[str]:
+    """The questions and requests in a line, as plain lower-case words."""
+    parts = _SPLIT.split(line.replace("\u2019", "'"))
+    return [" ".join(re.findall(r"[a-z0-9']+", p.lower())) for p in parts if count_questions(p)]
+
+
+def asked_before(reply: str, earlier: list[str]) -> str | None:
+    """The earlier question that the reply asks again in nearly the same words."""
+    before = [q for line in earlier for q in _asked(line)]
+    for q in _asked(reply):
+        for old in before:
+            if SequenceMatcher(None, q, old).ratio() >= 0.9:
+                return old
+    return None
+
+
+_CLOSING = re.compile(
+    r"\b(?:get|got|have) anything wrong\b|\b(?:leave|left) anything out\b"
+    r"|\banything (?:you'd like )?to correct\b",
+    re.IGNORECASE,
+)
+
+
+def is_closing(reply: str) -> bool:
+    """Whether the reply asks the last question of the call, about what was played back."""
+    return bool(_CLOSING.search(reply.replace("\u2019", "'")))
+
+
+def cannot_say_more(answer: str) -> bool:
+    return bool(_CANNOT_SAY.search(answer.replace("\u2019", "'")))
+
 
 _TITLES = {"dr", "mr", "mrs", "ms", "miss", "mx", "prof", "professor", "sir"}
 _CREDENTIALS = {

@@ -10,6 +10,14 @@ SEVEN = {
 }  # fmt: skip
 
 
+def test_misheard_terms_are_not_in_the_resume():
+    """Credit for them has to come from what was said."""
+    persona = load_persona("misheard_terms")
+    for term in ("Kubernetes", "LangChain", "Postgres", "Snowflake", "PyTorch", "MLflow"):
+        assert term.lower() not in persona.resume.lower(), term
+        assert any(term in f for f in persona.facts), term
+
+
 def test_the_seven_personas_exist():
     assert set(persona_slugs()) == SEVEN
 

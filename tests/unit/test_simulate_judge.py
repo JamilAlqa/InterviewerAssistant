@@ -113,6 +113,32 @@ def test_each_mechanical_problem_is_found():
         assert needle in problems
 
 
+def questions_flagged(text, phase="depth"):
+    conv = lines(("interviewer", OPEN, "opening"), ("interviewer", text, phase))
+    return [p for p in mechanical_problems(conv, [], [], RESUME, done=False)
+            if "one question" in p]  # fmt: skip
+
+
+def test_a_single_request_is_one_question():
+    for text in ("Walk me through one model you trained yourself.",
+                 "Thanks. Tell me about the last outage you handled.",
+                 "Okay, please describe one pipeline you own.",
+                 "Could you walk me through one model you trained yourself?",
+                 "Tell me, what did you build there?",
+                 "What did you tell me about the team? ".strip(),
+                 "How did you describe the metric to them?"):  # fmt: skip
+        assert questions_flagged(text) == [], text
+
+
+def test_two_requests_or_a_request_and_a_question_are_two():
+    for text in ("Walk me through one model. Tell me about the data.",
+                 "Walk me through one model and tell me what broke.",
+                 "Tell me about the outage. What did you change after it?",
+                 "Could you walk me through it, and describe the data?",
+                 "What did you build? Who used it?", "Thanks, that is noted."):  # fmt: skip
+        assert len(questions_flagged(text)) == 1, text
+
+
 def test_quotes_must_be_in_a_candidate_turn_or_the_resume():
     conv = lines(
         ("interviewer", OPEN, "opening"),

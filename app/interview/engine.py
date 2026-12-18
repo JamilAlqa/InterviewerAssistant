@@ -14,6 +14,13 @@ from uuid import UUID
 
 from app.candidates.schemas import CandidateProfile
 from app.embeddings.base import Embedder
+from app.interview.facts import (
+    answers_authorization,
+    asks_authorization,
+    auth_fact,
+    missing_location_part,
+    own_auth_fact,
+)
 from app.interview.messages import (
     must_have_keys,
     render_messages,
@@ -26,8 +33,12 @@ from app.interview.spoken import (
     FALLBACK_GOODBYE,
     FALLBACKS,
     NEUTRAL_QUESTIONS,
+    asked_before,
+    cannot_say_more,
+    count_questions,
     drop_hidden,
     first_name,
+    is_closing,
     next_neutral,
 )
 from app.interview.state import (
@@ -47,6 +58,9 @@ from app.llm.client import LLMClient, LLMError
 
 log = logging.getLogger(__name__)
 
+AUTH = "work_authorization"
+LOCATION = "location_work_model"
+
 MAX_TURNS = 30
 MAX_ACTIVE_S = 20 * 60
 MAX_EXCHANGE_S = 3 * 60  # the most one exchange adds to the active time
@@ -55,6 +69,9 @@ EMBED_TIMEOUT_S = 5.0
 DEPTH_ROLES = 3
 MAX_OPENING_TURNS = 12
 MAX_NARROWING_TURNS = 8
+MIN_DEPTH_ANSWERS = 4  # before that the model's word alone does not end the depth part
+MAX_DEPTH_ANSWERS = 10
+GENERAL_ANSWERS = 3  # about the person, once no role is left; then the close
 
 _ADDRESS = re.compile(r"[^@\s,;<>]+@[^@\s,;<>]+\.[A-Za-z]{2,}")
 
@@ -112,7 +129,7 @@ class InterviewEngine:
         text = (
             f"Hi {name or 'there'}, thanks for joining. I'm an AI interviewer, and this will take "
             "about 15 to 20 minutes. A recruiter reviews everything afterwards. To start, what's "
-            "your current role, and what are you working on these days?"
+            "your current role?"
         )
         self.history.append(Line(speaker="interviewer", text=text))
         return Turn(text=text, phase=self.state.phase, done=False)
@@ -124,6 +141,7 @@ class InterviewEngine:
         await self._embed(candidate_text)
 
         self._count_turn()
+        own_auth = self._read_authorization(candidate_text)
         next_state = self.state.model_copy(deep=True)
         next_state.phase = self._next_phase()
         short_note = self._short_note(candidate_text, next_state.phase)
@@ -132,6 +150,10 @@ class InterviewEngine:
             decision = await self._ask(candidate_text, next_state, short_note)
             if not decision.reply.strip():
                 raise LLMError("the reply was blank")
+            if fault := self._fault(decision, next_state.phase, short_note):
+                decision = await self._ask_again(
+                    decision, fault, candidate_text, next_state, short_note
+                )
         except LLMError as err:
             log.warning("interview turn fell back: %s", err)
             text = self._fall_back(next_state.phase)
@@ -143,7 +165,9 @@ class InterviewEngine:
             next_state.failures = 0
             if next_state.phase == "narrowing":
                 next_state.narrowing_turns += 1
-            self._apply(decision, next_state)
+            self._apply(decision, next_state, own_auth)
+            if is_closing(text) and self._may_close(next_state):
+                next_state.phase = "close"  # the model got there first: do not close twice
             self.state = next_state
 
         self.history += [
@@ -179,6 +203,7 @@ class InterviewEngine:
 
     def _count_turn(self) -> None:
         """Count the answer and the time since the last one. Kept even if the model then fails."""
+        s = self.state
         now = self._clock()
         gap = (now - self.state.last_active_at).total_seconds()
         self.state = self.state.model_copy(
@@ -186,16 +211,41 @@ class InterviewEngine:
                 "turn_count": self.state.turn_count + 1,
                 "active_seconds": self.state.active_seconds + min(max(gap, 0.0), MAX_EXCHANGE_S),
                 "last_active_at": now,
+                "depth_answers": s.depth_answers + (s.phase == "depth"),
+                "general_answers": s.general_answers + (not s.roles_in_play),
             }
         )
+
+    def _read_authorization(self, answer: str) -> str:
+        """Cover work authorization as soon as it is answered, and return what was said, if clear.
+
+        The model may not write down citizenship, and at times it left out the whole fact and then
+        asked again. So code reads this one answer itself.
+        """
+        if not asks_authorization(self._last_line()) or not answers_authorization(answer):
+            return ""
+        state = self.state.model_copy(deep=True)
+        said = own_auth_fact(answer)
+        if said:
+            state.facts[AUTH] = said
+        elif AUTH not in state.facts and AUTH not in state.withheld_topics:
+            state.withheld_topics.append(AUTH)
+        self._cover(state, [])
+        self.state = state
+        return said
 
     def _seconds_left(self) -> float:
         return max(0.0, MAX_ACTIVE_S - self.state.active_seconds)
 
-    def _all_asked(self) -> bool:
-        in_play = {str(rid) for rid in self.state.roles_in_play}
+    def _all_asked(self, s: InterviewState) -> bool:
+        in_play = {str(rid) for rid in s.roles_in_play}
         needed = {k for k in self._must_haves.values() if k.split(":")[0] in in_play}
-        return needed <= set(self.state.must_haves_asked)
+        return needed <= set(s.must_haves_asked)
+
+    def _may_close(self, s: InterviewState) -> bool:
+        """Whether depth may end when the model thinks so."""
+        enough = s.depth_answers >= MIN_DEPTH_ANSWERS or self._all_asked(s)
+        return s.phase == "depth" and enough
 
     def _next_phase(self) -> Phase:
         s = self.state
@@ -203,8 +253,11 @@ class InterviewEngine:
             return "done"
         if s.turn_count >= MAX_TURNS or not self._seconds_left():
             return "close"
+        if not s.roles_in_play:
+            return "close" if s.general_answers >= GENERAL_ANSWERS else "depth"
         if s.phase == "depth":
-            return "close" if s.ready_to_close or self._all_asked() else "depth"
+            over = s.depth_answers >= MAX_DEPTH_ANSWERS or self._all_asked(s)
+            return "close" if over or (s.ready_to_close and self._may_close(s)) else "depth"
         # Turns count from the start, so this is how many answers the opening has had.
         if s.phase == "opening" and self._topics_left() and s.turn_count < MAX_OPENING_TURNS:
             return "opening"
@@ -213,7 +266,11 @@ class InterviewEngine:
         return "depth"
 
     def _short_note(self, text: str, phase: Phase) -> str | None:
-        if phase in ("close", "done") or not _is_short(text):
+        if phase in ("close", "done"):
+            return None
+        if self.state.phase in ("narrowing", "depth") and cannot_say_more(text):
+            return "leave_it"
+        if not _is_short(text):
             return None
         if self.state.followed_up:
             return "move_on"
@@ -221,7 +278,40 @@ class InterviewEngine:
 
     # --- the model call and what comes back ---
 
-    async def _ask(self, text: str, state: InterviewState, short_note: str | None) -> TurnDecision:
+    def _fault(self, d: TurnDecision, phase: Phase, short_note: str | None) -> str | None:
+        """What is wrong with the question in the reply, in words for the model."""
+        asks = count_questions(d.reply)
+        if phase == "done":
+            return "This is the goodbye, and it asks a question. Ask nothing." if asks else None
+        if asks > 1:
+            return f"It asks for {asks} things. Keep the one that matters most and drop the rest."
+        earlier = [x.text for x in self.history if x.speaker == "interviewer"]
+        if phase != "close" and (old := asked_before(d.reply, earlier)):
+            return (
+                f'You already asked "{old}". If the candidate answered it, send the missing fact '
+                "now and ask about something else. If they did not, ask in other words or move on."
+            )
+        last = [m for m in d.must_haves_asked if self._must_haves.get(m) in self.state.last_asked]
+        if short_note == "leave_it" and last:
+            return (
+                f"The candidate has just said that they cannot say more about {', '.join(last)}. "
+                "Ask about a different must-have."
+            )
+        return None
+
+    async def _ask_again(self, first: TurnDecision, fault: str, *args) -> TurnDecision:
+        """One second try. If it fails, the first reply is still better than a neutral line."""
+        correction = f'Your draft of this reply was: "{first.reply}"\n{fault} Write it again.'
+        try:
+            second = await self._ask(*args, correction=correction)
+        except LLMError as err:
+            log.warning("the second try of a reply failed: %s", err)
+            return first
+        return second if second.reply.strip() else first
+
+    async def _ask(
+        self, text: str, state: InterviewState, short_note: str | None, correction: str = ""
+    ) -> TurnDecision:
         return await self._llm.parse(
             purpose="interview_turn",
             system=render_system(self._roles),
@@ -235,6 +325,7 @@ class InterviewEngine:
                 focus=self._closest(state.roles_in_play)[:DEPTH_ROLES],
                 topics_left=self._topics_left(),
                 short_note=short_note,
+                correction=correction,
                 turns_left=max(0, MAX_TURNS - state.turn_count),
                 minutes_left=round(self._seconds_left() / 60),
             ),
@@ -254,7 +345,7 @@ class InterviewEngine:
             return text, True
         if phase == "done":
             return text or FALLBACK_GOODBYE, True
-        if "?" in text:
+        if count_questions(text):
             return text, True
         if phase == "close":
             return (f"{text} {CLOSE_QUESTION}" if text else FALLBACK_CLOSE), False
@@ -265,7 +356,8 @@ class InterviewEngine:
         """A neutral line. The state keeps what it had, but a close or an end still happens, and
         repeated failures end in a close."""
         failures = self.state.failures + 1
-        update: dict = {"failures": failures, "open_question": True, "followed_up": False}
+        update: dict = {"failures": failures, "open_question": True, "followed_up": False,
+                        "last_asked": []}  # fmt: skip
         if phase == "done":
             text = FALLBACK_GOODBYE
         elif phase == "close" or failures >= MAX_FAILURES:
@@ -275,8 +367,28 @@ class InterviewEngine:
         self.state = self.state.model_copy(update=update | {"phase": phase})
         return text
 
-    def _apply(self, d: TurnDecision, state: InterviewState) -> None:
-        """Merge the model's report into the state, ignoring anything it made up."""
+    @staticmethod
+    def _cover(state: InterviewState, claimed: list[str]) -> None:
+        """Topics count as covered when their fact is complete or was withheld, and the model said
+        so, or when they were declined. Work authorization needs no word from the model: asking
+        for it again after an answer is the one thing that must not happen."""
+        facts = state.facts
+        complete = {k for k in facts if k != LOCATION or not missing_location_part(facts[k])}
+        state.withheld_topics = [
+            t for t in FACT_KEYS if t in state.withheld_topics and t not in facts
+        ]
+        state.declined_topics = [
+            t for t in FACT_KEYS if t in state.declined_topics and t not in complete
+        ]
+        answered = {*complete, *state.withheld_topics}
+        covered = (answered & {*claimed, AUTH}) | set(state.declined_topics)
+        state.covered_topics += [
+            t for t in FACT_KEYS if t in covered and t not in state.covered_topics
+        ]
+
+    def _apply(self, d: TurnDecision, state: InterviewState, own_auth: str = "") -> None:
+        """Merge the model's report into the state, ignoring anything it made up. `own_auth` is
+        what code read in an answer on work authorization just now."""
         for fact in d.facts:
             key, value = fact.key, fact.value.strip()
             if key == EMAIL:
@@ -284,31 +396,56 @@ class InterviewEngine:
                 if not _ADDRESS.fullmatch(value):
                     continue
             elif value:
-                value = remove_protected(value)
+                value = auth_fact(value) if key == AUTH else remove_protected(value)
                 if not value and key in FACT_KEYS and key not in state.facts:
                     state.withheld_topics.append(key)
+            if key == AUTH and "sponsorship" in own_auth:
+                continue  # the candidate's own words, read by code, stand
+            if key == LOCATION and value:
+                value = self._whole_location(state.facts.get(key, ""), value)
             if key in FACT_KEYS and value:
                 state.facts[key] = value
-        # A claim alone does not cover a topic: its fact must be stored or withheld, or it was
-        # declined.
-        withheld = set(state.withheld_topics)
-        declined = {*state.declined_topics, *d.topics_declined}
-        state.withheld_topics = [t for t in FACT_KEYS if t in withheld and t not in state.facts]
-        state.declined_topics = [t for t in FACT_KEYS if t in declined and t not in state.facts]
-        answered = {*state.facts, *state.withheld_topics}
-        covered = {t for t in d.topics_covered if t in answered} | set(state.declined_topics)
-        state.covered_topics += [
-            t for t in FACT_KEYS if t in covered and t not in state.covered_topics
-        ]
+        state.declined_topics += d.topics_declined
+        self._cover(state, d.topics_covered)
 
-        asked = [self._must_haves[m] for m in d.must_haves_asked if m in self._must_haves]
-        state.must_haves_asked = list(dict.fromkeys([*state.must_haves_asked, *asked]))
+        def keys(labels: list[str]) -> list[str]:
+            return [self._must_haves[m] for m in labels if m in self._must_haves]
 
-        kept = [rid for rid in state.roles_in_play if str(rid) not in d.drop_roles]
-        kept = kept or self._closest(state.roles_in_play)[:1]
+        state.last_asked = keys(d.must_haves_asked)
+        asked = [*state.must_haves_asked, *keys(d.nothing_more_on), *state.last_asked]
+        state.must_haves_asked = list(dict.fromkeys(asked))
+
+        before = state.roles_in_play
+        state.roles_in_play = self._still_in_play(state, d.drop_roles)
+        if state.phase == "opening":
+            named = {str(r) for r in state.held_roles} | set(d.drop_roles)
+            state.held_roles = [r for r in state.roles_in_play if str(r) in named]
+        elif before:  # the model has been reminded of them and has decided
+            state.held_roles = []
+        state.ready_to_close = state.phase == "depth" and d.ready_to_close
+        state.open_question = d.open_question
+
+    @staticmethod
+    def _whole_location(old: str, new: str) -> str:
+        """The new fact, joined to the old one when it lacks a half that the old one has."""
+        missing = missing_location_part(new)
+        if old and missing and missing_location_part(old) != missing:
+            return f"{old}; {new}"
+        return new
+
+    def _still_in_play(self, state: InterviewState, drop: list[str]) -> list[UUID]:
+        """The roles left after the drops. `state.phase` is the part this reply belongs to."""
+        in_play = state.roles_in_play
+        if state.phase in ("close", "done"):  # nothing more is asked about a role
+            return in_play
+        kept = [rid for rid in in_play if str(rid) not in drop]
+        # One early wish, such as remote work, can speak against most roles before the work itself
+        # has come up. So the opening keeps enough roles to talk about.
+        if state.phase == "opening" and len(kept) < DEPTH_ROLES:
+            others = self._closest([rid for rid in in_play if rid not in kept])
+            kept += others[: DEPTH_ROLES - len(kept)]
+            return [rid for rid in in_play if rid in kept]
         # Cut after the latest answer has ruled roles out, so those do not take a place.
         if state.phase == "depth" and len(kept) > DEPTH_ROLES:
             kept = self._closest(kept)[:DEPTH_ROLES]
-        state.roles_in_play = kept
-        state.ready_to_close = state.phase == "depth" and d.ready_to_close
-        state.open_question = d.open_question
+        return kept

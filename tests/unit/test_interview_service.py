@@ -217,7 +217,7 @@ async def test_run_turn_saves_both_turns_state_chunk_and_trend(session):
 async def test_second_turn_sees_the_saved_conversation(session):
     cand, _ = await seed(session)
     interview, first = await start_interview(session, cand.id, FakeEmbedder())
-    llm = FakeLLM([decision("One. What is next?"), decision("Two. What is next?")])
+    llm = FakeLLM([decision("One. What is next?"), decision("Two. Who used it?")])
     for answer in ("the first full answer", "the second full answer"):
         await run_turn(interview.id, answer, db=session, llm=llm, embedder=FakeEmbedder())
     contents = [m["content"] for m in llm.calls[1]["messages"][1:4]]

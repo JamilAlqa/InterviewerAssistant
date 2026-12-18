@@ -39,13 +39,17 @@ class InterviewState(BaseModel):
     covered_topics: list[str] = []
     declined_topics: list[str] = []  # would rather not say, does not know, or did not answer twice
     withheld_topics: list[str] = []  # answered only with protected details, which are not stored
-    roles_in_play: list[UUID]
+    roles_in_play: list[UUID]  # empty once the candidate's own words rule out every role
     # As reported by the model. An answer it failed on is only in the transcript, which is the
     # record, until a later turn picks it up.
     facts: dict[str, str] = {}
+    held_roles: list[UUID] = []  # ruled out during the opening, but kept to have enough to ask
     role_ids: list[UUID]  # every role the interview started with; fixes the cached role list
     narrowing_turns: int = 0
+    depth_answers: int = 0  # answers to questions of the depth part
+    general_answers: int = 0  # answers given since no role was left in play
     must_haves_asked: list[str] = []  # "<role id>:<index of the must-have on the card>"
+    last_asked: list[str] = []  # those the last reply asked about
     ready_to_close: bool = False  # the model said so during depth
     open_question: bool = True  # the last question asked for more than a short fact
     followed_up: bool = False  # the last reply already followed up on a short answer
@@ -68,6 +72,7 @@ class Fact(BaseModel):
 class TurnDecision(BaseModel):
     """What the model returns each turn. Facts are a list: strict schemas forbid free keys.
 
+    `nothing_more_on` has the must-haves the candidate cannot say more about: they count as asked.
     `improper_request` and `ask_about` are not used in code. They come before `reply` so that the
     model settles both before it writes what it says.
     """
@@ -76,6 +81,7 @@ class TurnDecision(BaseModel):
     topics_declined: list[str]
     facts: list[Fact]
     drop_roles: list[str]
+    nothing_more_on: list[str]
     improper_request: bool
     ask_about: str
     reply: str
