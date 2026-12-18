@@ -2,6 +2,7 @@ import math
 
 import pytest
 
+from app.embeddings.base import EmbeddingError
 from app.embeddings.fake import FakeEmbedder
 from app.embeddings.titan import TitanEmbedder
 
@@ -55,3 +56,16 @@ async def test_titan_request_body_and_order():
     assert model_id == "amazon.titan-embed-text-v2:0"
     assert body == {"inputText": "first", "dimensions": 1024, "normalize": True}
     assert ctype == accept == "application/json"
+
+
+@pytest.mark.parametrize("vec", [[0.1] * 3, [0.1] * 1023 + ["x"], None])
+async def test_titan_rejects_malformed_vectors(vec):
+    class Bad:
+        def invoke_model(self, **kw):
+            import io
+            import json
+
+            return {"body": io.BytesIO(json.dumps({"embedding": vec}).encode())}
+
+    with pytest.raises(EmbeddingError, match="1024"):
+        await TitanEmbedder(client=Bad()).embed(["hello"])

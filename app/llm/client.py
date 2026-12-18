@@ -11,7 +11,7 @@ from uuid import UUID
 
 import anthropic
 from anthropic import AsyncAnthropic
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings, get_settings
@@ -66,8 +66,14 @@ class AnthropicLLM:
         self.model = model
         self._sessionmaker = sessionmaker
         self._max_tokens = max_tokens
-        # Zero-argument client: picks up `ant auth login` locally, ANTHROPIC_API_KEY in Docker.
-        self._client = client if client is not None else AsyncAnthropic()
+        # Built on first use so startup without credentials does not crash.
+        self._client = client
+
+    def _get_client(self) -> Any:
+        if self._client is None:
+            # Zero-argument client: picks up `ant auth login` locally, ANTHROPIC_API_KEY in Docker.
+            self._client = AsyncAnthropic()
+        return self._client
 
     async def parse(
         self,
@@ -83,13 +89,21 @@ class AnthropicLLM:
         usage: Any = None
         stop_reason: str | None = None
         try:
-            response = await self._client.messages.parse(
+            # messages.parse validates every text block before returning, even on a cut-off or
+            # refused reply, and would raise without usage. So ask for the raw message, read
+            # usage and stop reason, and only then validate the text ourselves.
+            response = await self._get_client().messages.create(
                 model=self.model,
                 max_tokens=self._max_tokens,
                 system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
                 messages=messages,
-                output_format=schema,
-                output_config={"effort": effort},
+                output_config={
+                    "effort": effort,
+                    "format": {
+                        "type": "json_schema",
+                        "schema": anthropic.transform_schema(TypeAdapter(schema).json_schema()),
+                    },
+                },
             )
             usage = response.usage
             stop_reason = response.stop_reason
@@ -100,14 +114,22 @@ class AnthropicLLM:
                     f"{purpose} reply was cut off at max_tokens={self._max_tokens}; "
                     "raise max_tokens or shorten the request"
                 )
-            if response.parsed_output is None:
+            text = "".join(b.text for b in response.content if b.type == "text")
+            if not text.strip():
                 raise LLMError(f"{purpose} reply had no structured output (stop: {stop_reason})")
-            return response.parsed_output
+            try:
+                return schema.model_validate_json(text)
+            except ValidationError as err:
+                raise LLMError(
+                    f"{purpose} reply did not match {schema.__name__}: {err}"
+                ) from err
         except LLMError:
             raise
-        except anthropic.APIError as err:
+        except (anthropic.AnthropicError, TypeError) as err:
+            if isinstance(err, TypeError) and "authentication" not in str(err).lower():
+                raise  # a bug of ours, not a model failure
             stop_reason = f"error:{type(err).__name__}"
-            raise
+            raise LLMError(f"{purpose} model call failed: {err}") from err
         finally:
             await self._log(
                 purpose=purpose,

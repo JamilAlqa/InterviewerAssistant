@@ -5,7 +5,7 @@ from typing import Any
 import boto3
 
 from app.config import get_settings
-from app.embeddings.base import EMBEDDING_DIM, check_texts
+from app.embeddings.base import EMBEDDING_DIM, EmbeddingError, check_texts
 
 
 class TitanEmbedder:
@@ -36,7 +36,15 @@ class TitanEmbedder:
             contentType="application/json",
             accept="application/json",
         )
-        return json.loads(response["body"].read())["embedding"]
+        vec = json.loads(response["body"].read()).get("embedding")
+        if (
+            not isinstance(vec, list)
+            or len(vec) != EMBEDDING_DIM
+            or not all(isinstance(x, int | float) for x in vec)
+        ):
+            got = len(vec) if isinstance(vec, list) else type(vec).__name__
+            raise EmbeddingError(f"expected {EMBEDDING_DIM} floats from Titan, got {got}")
+        return [float(x) for x in vec]
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         check_texts(texts)

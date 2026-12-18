@@ -1,5 +1,6 @@
+import asyncio
+import json
 import uuid
-from types import SimpleNamespace
 
 import anthropic
 import httpx2 as httpx
@@ -29,30 +30,46 @@ class Other(BaseModel):
     n: int
 
 
-def _message(parsed, *, stop_reason="end_turn", **usage):
-    u = dict(input_tokens=11, output_tokens=7, cache_read_input_tokens=5,
-             cache_creation_input_tokens=3)  # fmt: skip
-    u.update(usage)
-    usage_ns = SimpleNamespace(**u)
-    return SimpleNamespace(parsed_output=parsed, stop_reason=stop_reason, usage=usage_ns)
+USAGE = {
+    "input_tokens": 11,
+    "output_tokens": 7,
+    "cache_read_input_tokens": 5,
+    "cache_creation_input_tokens": 3,
+}
 
 
-class StubMessages:
-    def __init__(self, outcome):
-        self.outcome = outcome
-        self.kwargs: dict = {}
-
-    async def parse(self, **kwargs):
-        self.kwargs = kwargs
-        if isinstance(self.outcome, Exception):
-            raise self.outcome
-        return self.outcome
+def _reply(text, *, stop_reason="end_turn"):
+    return httpx.Response(
+        200,
+        json={
+            "id": "msg_1",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-test",
+            "content": [{"type": "text", "text": text}],
+            "stop_reason": stop_reason,
+            "stop_sequence": None,
+            "usage": USAGE,
+        },
+    )
 
 
 def _llm(outcome, sm, model="claude-test"):
-    messages = StubMessages(outcome)
-    llm = AnthropicLLM(model=model, sessionmaker=sm, client=SimpleNamespace(messages=messages))
-    return llm, messages
+    """A real AsyncAnthropic (real request building and response parsing) over a fake transport."""
+    seen: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    client = anthropic.AsyncAnthropic(
+        api_key="test",
+        max_retries=0,
+        http_client=anthropic.DefaultAsyncHttpxClient(transport=httpx.MockTransport(handler)),
+    )
+    return AnthropicLLM(model=model, sessionmaker=sm, client=client), seen
 
 
 @pytest.fixture
@@ -79,21 +96,23 @@ async def _call(llm, purpose, **kw):
 
 
 async def test_parse_returns_schema_instance(sm):
-    llm, stub = _llm(_message(Answer(reply="hello")), sm)
+    llm, seen = _llm(_reply('{"reply": "hello"}'), sm)
     out = await _call(llm, _purpose(), effort="medium")
     assert out == Answer(reply="hello")
-    kw = stub.kwargs
-    assert kw["model"] == "claude-test"
-    assert kw["output_format"] is Answer
-    assert kw["output_config"] == {"effort": "medium"}
-    assert kw["system"] == [{"type": "text", "text": "sys", "cache_control": {"type": "ephemeral"}}]
-    assert kw["messages"] == [{"role": "user", "content": "hi"}]
-    assert kw["max_tokens"] >= 4096
+    (body,) = seen
+    assert body["model"] == "claude-test"
+    assert body["output_config"]["effort"] == "medium"
+    assert body["output_config"]["format"]["type"] == "json_schema"
+    assert "reply" in body["output_config"]["format"]["schema"]["properties"]
+    block = {"type": "text", "text": "sys", "cache_control": {"type": "ephemeral"}}
+    assert body["system"] == [block]
+    assert body["messages"] == [{"role": "user", "content": "hi"}]
+    assert body["max_tokens"] >= 4096
 
 
 async def test_call_is_logged_with_token_counts(sm):
     p = _purpose()
-    llm, _ = _llm(_message(Answer(reply="x")), sm)
+    llm, _ = _llm(_reply('{"reply": "x"}'), sm)
     await _call(llm, p)
     (row,) = await _rows(sm, p)
     assert (row.input_tokens, row.output_tokens) == (11, 7)
@@ -106,54 +125,123 @@ async def test_call_is_logged_with_token_counts(sm):
 
 async def test_refusal_raises_llm_refused_and_is_logged(sm):
     p = _purpose()
-    llm, _ = _llm(_message(None, stop_reason="refusal"), sm)
+    llm, _ = _llm(_reply("", stop_reason="refusal"), sm)
     with pytest.raises(LLMRefused):
         await _call(llm, p)
-    assert isinstance(LLMRefused("x"), LLMError)
     (row,) = await _rows(sm, p)
-    assert row.stop_reason == "refusal"
+    assert row.stop_reason == "refusal" and row.output_tokens == 7
 
 
-async def test_cut_off_reply_raises_llm_error_and_is_logged(sm):
+async def test_refusal_with_partial_text_raises_llm_refused_with_usage(sm):
     p = _purpose()
-    llm, _ = _llm(_message(None, stop_reason="max_tokens"), sm)
-    with pytest.raises(LLMError, match="max_tokens"):
+    llm, _ = _llm(_reply("I can't help with", stop_reason="refusal"), sm)
+    with pytest.raises(LLMRefused):
         await _call(llm, p)
     (row,) = await _rows(sm, p)
-    assert row.stop_reason == "max_tokens"
+    assert (row.stop_reason, row.input_tokens, row.output_tokens) == ("refusal", 11, 7)
 
 
-async def test_empty_parse_raises_llm_error(sm):
+async def test_truncated_reply_raises_llm_error_with_usage(sm):
     p = _purpose()
-    llm, _ = _llm(_message(None), sm)
-    with pytest.raises(LLMError, match="no structured output"):
+    llm, _ = _llm(_reply('{"reply": "cut o', stop_reason="max_tokens"), sm)
+    with pytest.raises(LLMError, match="max_tokens") as exc:
+        await _call(llm, p)
+    assert not isinstance(exc.value, LLMRefused)
+    (row,) = await _rows(sm, p)
+    assert (row.stop_reason, row.input_tokens, row.output_tokens) == ("max_tokens", 11, 7)
+
+
+async def test_invalid_reply_on_normal_stop_raises_llm_error_with_usage(sm):
+    p = _purpose()
+    llm, _ = _llm(_reply('{"wrong": 1}'), sm)
+    with pytest.raises(LLMError, match="did not match"):
+        await _call(llm, p)
+    (row,) = await _rows(sm, p)
+    assert (row.stop_reason, row.output_tokens) == ("end_turn", 7)
+
+
+async def test_empty_reply_raises_llm_error(sm):
+    p = _purpose()
+    llm, _ = _llm(_reply(""), sm)
+    with pytest.raises(LLMError):
         await _call(llm, p)
     assert len(await _rows(sm, p)) == 1
 
 
-async def test_api_error_is_logged_and_reraised(sm):
+@pytest.mark.parametrize("status", [500, 529])
+async def test_http_error_becomes_llm_error_and_is_logged(sm, status):
     p = _purpose()
-    err = anthropic.APIConnectionError(request=httpx.Request("POST", "https://x.test"))
-    llm, _ = _llm(err, sm)
-    with pytest.raises(anthropic.APIConnectionError):
+    err = {"type": "error", "error": {"type": "x", "message": "m"}}
+    llm, _ = _llm(httpx.Response(status, json=err), sm)
+    with pytest.raises(LLMError) as exc:
         await _call(llm, p)
+    assert isinstance(exc.value.__cause__, anthropic.APIStatusError)
+    (row,) = await _rows(sm, p)
+    assert row.stop_reason.startswith("error:") and row.input_tokens == 0
+
+
+async def test_connection_error_becomes_llm_error_and_is_logged(sm):
+    p = _purpose()
+    llm, _ = _llm(httpx.ConnectError("down"), sm)
+    with pytest.raises(LLMError) as exc:
+        await _call(llm, p)
+    assert isinstance(exc.value.__cause__, anthropic.APIConnectionError)
     (row,) = await _rows(sm, p)
     assert row.stop_reason == "error:APIConnectionError"
-    assert row.input_tokens == 0
+
+
+async def test_auth_error_becomes_llm_error(sm):
+    err = {"type": "error", "error": {"type": "authentication_error", "message": "bad"}}
+    llm, _ = _llm(httpx.Response(401, json=err), sm)
+    with pytest.raises(LLMError) as exc:
+        await _call(llm, _purpose())
+    assert isinstance(exc.value.__cause__, anthropic.AuthenticationError)
+
+
+async def test_client_is_built_lazily_and_config_errors_are_llm_errors(sm, monkeypatch):
+    def boom(*a, **k):
+        raise anthropic.AnthropicError("no credentials")
+
+    monkeypatch.setattr("app.llm.client.AsyncAnthropic", boom)
+    p = _purpose()
+    llm = AnthropicLLM(model="m", sessionmaker=sm)  # must not raise
+    with pytest.raises(LLMError, match="no credentials"):
+        await _call(llm, p)
+    (row,) = await _rows(sm, p)
+    assert row.stop_reason == "error:AnthropicError"
+
+
+async def test_cancellation_propagates(sm):
+    started = asyncio.Event()
+
+    async def hang(request):
+        started.set()
+        await asyncio.Event().wait()
+
+    client = anthropic.AsyncAnthropic(
+        api_key="test",
+        http_client=anthropic.DefaultAsyncHttpxClient(transport=httpx.MockTransport(hang)),
+    )
+    llm = AnthropicLLM(model="m", sessionmaker=sm, client=client)
+    task = asyncio.create_task(_call(llm, _purpose()))
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
 
 
 async def test_logging_failure_does_not_break_the_call():
     def broken():
         raise RuntimeError("db down")
 
-    llm, _ = _llm(_message(Answer(reply="ok")), broken)
+    llm, _ = _llm(_reply('{"reply": "ok"}'), broken)
     assert (await _call(llm, _purpose())).reply == "ok"
 
 
 async def test_log_survives_callers_rollback(sm, session):
     """The row is written in its own transaction, not the caller's."""
     p = _purpose()
-    llm, _ = _llm(_message(Answer(reply="x")), sm)
+    llm, _ = _llm(_reply('{"reply": "x"}'), sm)
     await _call(llm, p)
     await session.rollback()
     assert len(await _rows(sm, p)) == 1
