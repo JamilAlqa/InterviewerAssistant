@@ -83,3 +83,20 @@ def test_no_beats_yes_when_both_present():
 )
 def test_is_us_location(loc, expected):
     assert is_us_location(loc) is expected
+
+
+@pytest.mark.parametrize(
+    ("text", "status"),
+    [
+        ("I'm not authorized to work in the US.", "no"),
+        ("I am not legally authorized to work in the United States", "no"),
+        ("Yes, I'm authorized, and no, I wouldn't need sponsorship.", "yes"),
+        ("No, I do not need sponsorship.", "yes"),
+        ("I don't require visa sponsorship", "yes"),
+        ("I would not need sponsorship", "yes"),
+        ("I'll need sponsorship in the future", "no"),
+        ("Yes, I need sponsorship.", "no"),
+    ],
+)
+def test_work_auth_spoken_negation(text, status):
+    assert work_auth(text)[0] == status

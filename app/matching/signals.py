@@ -14,8 +14,14 @@ _YES = [
     r"\bgreen\s?card\b",
     r"\bpermanent resident\b",
     r"\bauthori[sz]ed to work in the (us|u\.s\.|usa|united states)\b(?![^.]*\brequir)",
+]
+# These say "no" in their own words, so a negation before them is not a reversal.
+_YES_SELF_NEGATIVE = [
     r"\b(no|without) (visa )?sponsorship\b",
     r"\bdoes not require (visa )?sponsorship\b",
+    # spoken: "I wouldn't need sponsorship", "I don't require visa sponsorship"
+    r"\b(?:do(?:es)?n['\u2019]t|do(?:es)? not|would(?:n['\u2019]t| not)|will(?:n['\u2019]t| not)|"
+    r"never) (?:need|require) (?:a )?(?:visa )?sponsorship\b",
 ]
 _NO = [
     r"\bh-?1b\b",
@@ -30,6 +36,15 @@ _NO = [
     r"\b(requires?|need|needs|requiring) (a )?(visa )?sponsorship\b",
     r"\bsponsorship (is )?required\b",
 ]
+_NO_SELF_NEGATIVE = [
+    r"\b(?:not|n['\u2019]t|never)\s+(?:\w+\s+)?authori[sz]ed to work\b",
+    r"\bunauthori[sz]ed to work\b",
+]
+# A pattern that follows a negation ("wouldn't need sponsorship", "not authorized") says the
+# opposite. Spoken answers are full of these; resumes hardly are.
+_NEGATION_BEFORE = re.compile(
+    r"(?:\bno|\bnot|n['\u2019]t|\bnever|\bwithout)\s+(?:\w+\s+){0,2}$", re.I
+)
 _NEGATED_YES = re.compile(r"\bnot (a |an )?(u\.?\s?s\.?|american)\s?citizen\b", re.I)
 _FILENAME_NO = ["tnvisa", "h1b", "visaapplicant", "visasponsorship", "needsponsorship"]
 
@@ -39,21 +54,31 @@ def _snippet(text: str, m: re.Match) -> str:
     return re.sub(r"\s+", " ", text[a:b]).strip()
 
 
+def _negated(text: str, m: re.Match) -> bool:
+    """True if the match is the object of a negation ("not authorized", "wouldn't need ...").
+
+    Only for the patterns that are not themselves negative: "no sponsorship" is a yes.
+    """
+    if m.re.pattern in _YES_SELF_NEGATIVE or m.re.pattern in _NO_SELF_NEGATIVE:
+        return False
+    return bool(_NEGATION_BEFORE.search(text[max(m.start() - 30, 0) : m.start()]))
+
+
 def work_auth(text: str, filename: str = "") -> tuple[str, str]:
     """Return ("yes" | "no" | "unknown", evidence)."""
     compact = re.sub(r"[^a-z0-9]", "", filename.lower())
     for k in _FILENAME_NO:
         if k in compact:
             return "no", f"filename: {filename}"
-    for pat in _NO:
-        m = re.search(pat, text, re.I)
-        if m:
-            return "no", _snippet(text, m)
+    for pat in _NO + _NO_SELF_NEGATIVE:
+        for m in re.finditer(pat, text, re.I):
+            if not _negated(text, m):
+                return "no", _snippet(text, m)
     if not _NEGATED_YES.search(text):
-        for pat in _YES:
-            m = re.search(pat, text, re.I)
-            if m:
-                return "yes", _snippet(text, m)
+        for pat in _YES + _YES_SELF_NEGATIVE:
+            for m in re.finditer(pat, text, re.I):
+                if not _negated(text, m):
+                    return "yes", _snippet(text, m)
     return "unknown", ""
 
 
