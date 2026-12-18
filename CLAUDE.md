@@ -24,9 +24,10 @@ Candidate-first hiring platform: a candidate uploads a resume and does a voice s
 ## Commands
 
 - `uv sync` install dependencies (Python 3.13, pinned in `.python-version`)
-- `uv run pytest` run tests (live tests are skipped)
+- `uv run pytest` run tests (live tests are skipped). Needs the Postgres `db` service running (`docker compose up -d db`); tests use the `interviewer_test` database, created and migrated automatically
 - `uv run ruff check .` lint
 - `docker compose up -d --build` run Postgres (pgvector) and the app; health check at `http://127.0.0.1:8000/healthz`
+- `uv run alembic upgrade head` apply database migrations to the dev database (`uv run alembic downgrade base` undoes them)
 - `docker compose down` stop (keeps the database volume)
 
 ## Live tests
