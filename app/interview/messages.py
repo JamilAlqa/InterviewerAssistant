@@ -32,8 +32,10 @@ PHASE_NOTES = {
         "the last message covers the final topic, go on with a question about their work instead."
     ),
     "narrowing": (
-        "Ask the one question whose answer best separates the roles in play. List in drop_roles "
-        "only roles the candidate's own words rule out."
+        "Find out which direction fits. Pick something that some of the roles below need and the "
+        "others do not, that the candidate has not been asked about, and ask about it plainly: "
+        "whether they have done it, or want to. List in drop_roles the roles their own words rule "
+        "out."
     ),
     "depth": (
         "Ask for concrete evidence of a must-have not asked about yet, or follow up on a vague "
@@ -115,23 +117,25 @@ def _operator_note(
     if state.phase in ("opening", "narrowing", "depth"):
         lines.append("Roles in play, with how close the conversation is to each (a hint only):")
         by_id = {r.id: r for r in roles}
+        not_asked: dict[str, list[str]] = {str(rid): [] for rid in state.roles_in_play}
+        for label, key in must_have_keys(roles).items():
+            rid, index = key.split(":")
+            if rid in not_asked and key not in state.must_haves_asked:
+                name = by_id[UUID(rid)].card.must_haves[int(index)].label
+                not_asked[rid].append(f"{label} {scrub_hidden(name, roles)}")
         for rid in state.roles_in_play:
             title = scrub_hidden(by_id[rid].card.title, roles)
-            lines.append(f"- {rid} {title}: {trend[rid]:.2f}")
-    if state.phase == "depth":
-        in_play = {str(rid) for rid in state.roles_in_play}
-        left = [
-            label
-            for label, key in must_have_keys(roles).items()
-            if key not in state.must_haves_asked and key.split(":")[0] in in_play
-        ]
-        lines.append(f"Must-haves not asked about yet: {', '.join(left) or 'none'}")
+            line = f"- {rid} {title}: {trend[rid]:.2f}"
+            if state.phase != "opening":
+                line += f". Not asked about yet: {', '.join(not_asked[str(rid)]) or 'none'}"
+            lines.append(line)
     if short_note:
         lines.append(SHORT_NOTES[short_note])
     if state.phase not in ("close", "done"):
         lines.append(
-            "End with one question that asks for one thing. "
-            'Stop before any "and how" or "and what".'
+            "If they asked you something, answer that first in one sentence. Do not say that an "
+            "answer was useful, helpful, clear or good. End with one question that asks for one "
+            'thing. Stop before any "and how" or "and what".'
         )
         lines.append(f"Time left: about {minutes_left} minutes and {turns_left} answers.")
     return "\n".join(lines)

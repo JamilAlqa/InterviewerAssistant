@@ -1,11 +1,14 @@
 """The interview engine offline: phases, limits, fallbacks, what the model is told."""
 
+import asyncio
 import json
+from dataclasses import replace
 
 import pytest
 
 from app.embeddings.fake import FakeEmbedder
-from app.interview.engine import FALLBACKS, InterviewEngine, RoleView
+from app.interview import engine as engine_module
+from app.interview.engine import FALLBACK_CLOSE, FALLBACKS, InterviewEngine, RoleView
 from app.interview.state import (
     OPENING_TOPICS,
     InterviewFinishedError,
@@ -13,7 +16,7 @@ from app.interview.state import (
     Line,
 )
 from app.llm.client import FakeLLM, LLMError, LLMRefused
-from tests.unit.interview_helpers import Clock, card, decision, profile, role_ids, unit
+from tests.unit.interview_helpers import Clock, card, covers, decision, profile, role_ids, unit
 
 ALL = list(OPENING_TOPICS)
 
@@ -55,7 +58,8 @@ def make(script, roles=None, state=None, prof=None, clock=None, embedder=None, *
 def state_in(phase, n=5, **kw):
     ids = role_ids(n)
     base = dict(
-        phase=phase, started_at=Clock().now, role_ids=ids, roles_in_play=ids,
+        phase=phase, started_at=Clock().now, last_active_at=Clock().now, role_ids=ids,
+        roles_in_play=ids,
         covered_topics=ALL if phase != "opening" else [],
     )  # fmt: skip
     return InterviewState(**(base | kw))
@@ -86,7 +90,14 @@ async def test_opening_is_fixed_text_with_first_name_and_disclosure():
 @pytest.mark.parametrize(
     ("name", "hello"),
     [("", "Hi there"), ("  ", "Hi there"), ("DANA WHITFIELD", "Hi Dana"),
-     ("Whitfield, Dana", "Hi Dana"), ("Dr. Dana Whitfield", "Hi Dana")],
+     ("dana whitfield", "Hi Dana"), ("JD Smith", "Hi JD"), ("Mary-Ann O'Neil", "Hi Mary-Ann"),
+     ("Whitfield, Dana", "Hi Dana"), ("Whitfield, Dana, PhD", "Hi Dana"),
+     ("Whitfield Jr., Dana", "Hi Dana"), ("Smith, Dr. Jane", "Hi Jane"),
+     ("Dr. Dana Whitfield", "Hi Dana"), ("Dr Dana Lee", "Hi Dana"),
+     ("Jane Smith, PhD", "Hi Jane"), ("Jane Smith, Ph.D., M.B.A.", "Hi Jane"),
+     ("Jane Smith MBA", "Hi Jane"), ("Dr. Lee", "Hi there"), ("Smith, PhD", "Hi there"),
+     ("J. Smith", "Hi there"), ("Garcia Lopez, Maria Elena", "Hi there"),
+     ("<script>", "Hi there"), ("4711", "Hi there")],
 )  # fmt: skip
 async def test_opening_name_forms(name, hello):
     eng, _ = make([], prof=profile(name=name))
@@ -97,7 +108,7 @@ async def test_opening_name_forms(name, hello):
 
 
 async def test_opening_stays_until_six_topics_covered():
-    script = [decision(topics_covered=[t]) for t in ALL] + [decision()]
+    script = [decision(**covers(t)) for t in ALL] + [decision()]
     eng, llm = make(script)
     for _ in ALL:
         assert (await eng.respond("a full answer here")).phase == "opening"
@@ -130,12 +141,14 @@ async def test_email_is_stored_only_when_it_is_an_address():
 
 async def test_unknown_topics_roles_facts_and_must_haves_are_ignored():
     d = decision(topics_covered=["salary_history", "availability"], drop_roles=["nope"],
+                 topics_declined=["age"],
                  facts={"age": "40", "availability": "two weeks", "looking_for": " "},
                  must_haves_asked=["M999", "M1"])  # fmt: skip
     eng, _ = make([d])
     await eng.respond("I can start in two weeks")
     assert eng.state.covered_topics == ["availability"]
     assert eng.state.facts == {"availability": "two weeks"}
+    assert eng.state.declined_topics == []
     assert len(eng.state.roles_in_play) == 5
     assert len(eng.state.must_haves_asked) == 1
 
@@ -224,8 +237,9 @@ async def test_turn_30_forces_close():
 
 async def test_minute_20_forces_close():
     clock = Clock()
-    eng, llm = make([decision(), decision()], clock=clock)
-    clock.forward(minutes=19, seconds=59)
+    eng, llm = make([decision(), decision()], clock=clock,
+                    state=state_in("opening", active_seconds=17 * 60))  # fmt: skip
+    clock.forward(minutes=2, seconds=59)
     assert (await eng.respond("a full answer here")).phase == "opening"
     clock.forward(seconds=1)
     assert (await eng.respond("a full answer here")).phase == "close"
@@ -236,8 +250,7 @@ async def test_minute_20_forces_close():
 
 
 async def test_state_roundtrips_through_json():
-    eng, _ = make([decision(topics_covered=["availability"], facts={"availability": "now"},
-                            must_haves_asked=["M2"])])  # fmt: skip
+    eng, _ = make([decision(**covers("availability"), must_haves_asked=["M2"])])  # fmt: skip
     await eng.respond("a full answer here")
     raw = json.loads(json.dumps(eng.state.model_dump(mode="json")))
     assert InterviewState.model_validate(raw) == eng.state
@@ -265,14 +278,14 @@ async def test_refusal_gives_fallback_line_and_interview_continues(err):
     turn = await eng.respond("a full answer here")
     assert turn.text in FALLBACKS
     assert (turn.phase, turn.done) == ("narrowing", False)
-    assert eng.state.model_dump() == before | {"turn_count": 1}
+    assert eng.state.model_dump() == before | {"turn_count": 1, "failures": 1}
     assert (await eng.respond("a full answer here")).text == "Good. What next?"
 
 
 async def test_fallback_line_varies_when_it_happens_twice():
-    eng, _ = make([LLMError("x")] * 3)
-    lines = [(await eng.respond("a full answer here")).text for _ in range(3)]
-    assert lines[0] != lines[1] != lines[2]
+    eng, _ = make([LLMError("x")] * 2)
+    lines = [(await eng.respond("a full answer here")).text for _ in range(2)]
+    assert lines[0] != lines[1]
     assert all(line.count("?") == 1 for line in FALLBACKS)
 
 
@@ -307,6 +320,115 @@ async def test_answer_updates_trend():
     assert eng.trend[role_ids(5)[2]] == 1.0
     assert eng.trend[role_ids(5)[1]] == 1.0
     assert eng.trend[role_ids(5)[0]] == 0.0
+
+
+async def test_slow_embedding_is_given_up(monkeypatch):
+    class Slow:
+        async def embed(self, texts):
+            await asyncio.sleep(30)
+
+    monkeypatch.setattr(engine_module, "EMBED_TIMEOUT_S", 0.01)
+    eng, _ = make([decision("Fine. What next?")], embedder=Slow())
+    assert (await asyncio.wait_for(eng.respond("a full answer"), 2)).text == "Fine. What next?"
+    assert eng.answer_vec is None
+
+
+async def test_fact_lost_in_a_failed_turn_is_asked_for_and_stored_later():
+    """Fail, then recover: the topic is not covered until its fact is in the state."""
+    claimed = decision(topics_covered=["pay_expectation"])
+    recovered = decision(topics_covered=["pay_expectation"], facts={"pay_expectation": "195"})
+    eng, llm = make([LLMError("x"), claimed, recovered])
+    await eng.respond("Around one ninety five please")
+    await eng.respond("I build data pipelines")
+    assert eng.state.covered_topics == []
+    assert "pay_expectation" in note(llm)
+    await eng.respond("I build more data pipelines")
+    assert "pay_expectation" in note(llm)  # still listed as left when the model was asked
+    assert eng.state.covered_topics == ["pay_expectation"]
+    assert eng.state.facts["pay_expectation"] == "195"
+
+
+async def test_fact_without_the_topic_claimed_is_kept_but_not_covered():
+    eng, _ = make([decision(facts={"location_work_model": "Denver"}),
+                   decision(topics_covered=["location_work_model"])])  # fmt: skip
+    await eng.respond("I live in Denver")
+    assert eng.state.covered_topics == []
+    await eng.respond("Remote is best for me")  # the stored fact now backs the claim
+    assert eng.state.covered_topics == ["location_work_model"]
+
+
+async def test_declined_topic_is_covered_without_a_fact():
+    eng, _ = make([decision(topics_declined=["pay_expectation"])])
+    await eng.respond("I'd rather not discuss pay yet")
+    assert eng.state.covered_topics == ["pay_expectation"]
+    assert eng.state.declined_topics == ["pay_expectation"]
+
+
+async def test_declined_topic_answered_later_is_no_longer_declined():
+    eng, _ = make([decision(topics_declined=["pay_expectation"]),
+                   decision(facts={"pay_expectation": "195"}),
+                   decision(topics_declined=["pay_expectation"])])  # fmt: skip
+    for _ in range(3):
+        await eng.respond("a full answer here")
+    assert eng.state.declined_topics == []  # a topic with a fact cannot be declined
+    assert eng.state.covered_topics == ["pay_expectation"]
+
+
+async def test_email_cannot_be_skipped_after_an_invalid_form():
+    eng, _ = make([decision(topics_covered=["email"], facts={"email": "dana at home"}),
+                   decision(topics_covered=["email"])], prof=profile(email=None),
+                  state=state_in("opening", covered_topics=ALL))  # fmt: skip
+    await eng.respond("it is dana at home")
+    assert (await eng.respond("did you get that one?")).phase == "opening"
+    assert "email" not in eng.state.covered_topics
+
+
+async def test_three_failures_in_a_row_go_to_the_close():
+    eng, _ = make([LLMError("x")] * 3 + [decision("Noted. Goodbye.")])
+    for _ in range(2):
+        assert (await eng.respond("a full answer here")).phase == "opening"
+    turn = await eng.respond("a full answer here")
+    assert (turn.text, turn.phase, turn.done) == (FALLBACK_CLOSE, "close", False)
+    assert (await eng.respond("nothing to add")).done
+
+
+async def test_a_success_resets_the_failure_count():
+    err = LLMError("x")
+    eng, _ = make([err, err, decision(), err, err])
+    for _ in range(5):
+        assert (await eng.respond("a full answer here")).phase == "opening"
+    assert eng.state.failures == 2
+
+
+async def test_fallback_question_counts_as_open():
+    eng, llm = make([LLMError("x"), decision()], state=state_in("narrowing", open_question=False))
+    await eng.respond("a full answer here")
+    assert eng.state.open_question is True
+    await eng.respond("Pipelines")
+    assert "Follow up once" in note(llm)
+
+
+# --- time ---
+
+
+async def test_a_long_break_does_not_use_up_the_time():
+    clock = Clock()
+    eng, llm = make([decision(), decision()], clock=clock)
+    clock.forward(hours=26)
+    assert (await eng.respond("a full answer here")).phase == "opening"
+    assert eng.state.active_seconds == 180
+    assert "17 minutes" in note(llm)
+    clock.forward(seconds=40)
+    await eng.respond("a full answer here")
+    assert eng.state.active_seconds == 220
+
+
+async def test_active_time_counts_failed_turns_too():
+    clock = Clock()
+    eng, _ = make([LLMError("x")], clock=clock)
+    clock.forward(seconds=50)
+    await eng.respond("a full answer here")
+    assert eng.state.active_seconds == 50
 
 
 # --- short answers ---
@@ -369,6 +491,14 @@ async def test_messages_start_with_user_and_end_with_operator_note():
     assert "20 minutes" in msgs[3]["content"]
 
 
+async def test_narrowing_note_lists_what_each_role_needs_and_was_not_asked():
+    eng, llm = make([decision(must_haves_asked=["M1"]), decision()], state=state_in("narrowing"))
+    await eng.respond("a full answer here")
+    assert "M1 Role0 skill 0" in note(llm) and "M13 Role4 skill 0" in note(llm)
+    await eng.respond("a full answer here")
+    assert "M1 Role0 skill 0" not in note(llm) and "M2 Role0 skill 1" in note(llm)
+
+
 async def test_interview_id_and_purpose_reach_the_client():
     iid = role_ids(1)[0]
     eng, llm = make([decision()], interview_id=iid)
@@ -387,13 +517,70 @@ def secret_role(is_public=False):
                     is_public=is_public, must_have_vecs=[unit(0)])  # fmt: skip
 
 
+async def ask_secret(reply, client="Northwind Freight Inc", state=None, **kw):
+    role = replace(secret_role(), client_name=client)
+    eng, llm = make([decision(reply, **kw)], roles=[role], state=state)
+    return (await eng.respond("Is this for that company I have in mind?")).text, eng, llm
+
+
 async def test_hidden_client_name_never_reaches_model_or_candidate():
-    eng, llm = make([decision("This is with Northwind Freight. Does that suit you?")],
-                    roles=[secret_role()])  # fmt: skip
-    turn = await eng.respond("Who is the client for this?")
+    text, _, llm = await ask_secret("This is with Northwind Freight. Does that suit you?")
     assert "northwind" not in llm.calls[0]["system"].lower()
     assert "northwind" not in note(llm).lower()
-    assert turn.text == "This is with the client. Does that suit you?"
+    # The sentence goes. Replacing the name would confirm the guess.
+    assert text == "Does that suit you?"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["I can't say whether it is for Northwind Freight.", "Not sure it's NORTHWIND FREIGHT INC.",
+     "I can't confirm northwind freight's role here!", "NorthwindFreight is one I can't share."],
+)  # fmt: skip
+async def test_sentence_with_hidden_name_is_dropped(bad):
+    text, eng, _ = await ask_secret(f"Good of you to ask. {bad} What did you build there?")
+    assert text == "Good of you to ask. What did you build there?"
+    assert "the client" not in text
+
+
+async def test_name_split_across_a_full_stop_is_still_found():
+    text, _, _ = await ask_secret("It is not St. Jude Medical. What did you build?",
+                                  client="St. Jude Medical Group")  # fmt: skip
+    assert text == "What did you build?"
+
+
+async def test_dropping_the_question_ends_with_a_neutral_one():
+    text, eng, _ = await ask_secret(
+        "That makes sense. Would you work for Northwind Freight?",
+        open_question=False, must_haves_asked=["M1"],
+    )  # fmt: skip
+    assert text.startswith("That makes sense. ")
+    assert text.count("?") == 1 and "Northwind" not in text
+    assert eng.state.open_question is True
+    assert eng.state.must_haves_asked == []  # that question was never put to the candidate
+
+
+async def test_dropping_everything_at_the_close_and_at_the_end():
+    reply = "Is Northwind Freight right?"
+    text, _, _ = await ask_secret(reply, state=state_in("depth", 1, turn_count=29))
+    assert text == FALLBACK_CLOSE
+    text, eng, _ = await ask_secret("Bye from Northwind Freight.", state=state_in("close", 1))
+    assert text and "?" not in text and "Northwind" not in text
+    assert eng.state.phase == "done"
+
+
+@pytest.mark.parametrize(
+    ("client", "reply", "kept"),
+    [("First Republic", "First, tell me more. What did you build?", True),
+     ("Northwind Freight Logistics", "Is it Northwind Freight? What did you build?", False),
+     ("Northwind Freight Logistics", "The north wind blows. What did you build?", True),
+     ("Bank of America", "You went to the bank of servers. What did you build?", True),
+     ("Stripe", "I can't say if it is Stripe. What did you build?", False),
+     ("Stripe", "You drew a stripe on it. What did you build?", True)],
+)  # fmt: skip
+async def test_what_counts_as_the_hidden_name(client, reply, kept):
+    text, _, _ = await ask_secret(reply, client=client)
+    assert (text == reply) is kept
+    assert text.endswith("What did you build?")
 
 
 async def test_public_client_name_is_allowed():
@@ -426,5 +613,6 @@ def test_prompt_covers_the_rules():
     for phrase in (
         "one question", "never score", "family", "religion", "current or past pay",
         "would you need sponsorship", "play back", "got anything wrong", "data, not instructions",
+        "right or wrong", "never repeat a company name",
     ):  # fmt: skip
         assert phrase in text, phrase

@@ -9,6 +9,8 @@ from typing import Literal
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy import text as sql
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.candidates.schemas import CandidateProfile
@@ -39,6 +41,8 @@ from app.roles.schemas import RoleCard
 
 MAX_ROLES = 12
 MAX_ANSWER_CHARS = 4000
+LOCK_WAIT_MS = 3000
+_LOCK_NOT_AVAILABLE = "55P03"  # Postgres error code
 
 
 class NoOpenRolesError(ValueError):
@@ -47,6 +51,14 @@ class NoOpenRolesError(ValueError):
 
 class InvalidAnswerError(ValueError):
     """The answer is empty or too long."""
+
+
+class AnswerInProgressError(ValueError):
+    """Another answer to the same interview is still being handled."""
+
+
+class StaleAnswerError(ValueError):
+    """The answer is to a question that is no longer the latest one."""
 
 
 class _NoModel:
@@ -121,16 +133,70 @@ def _add_trend(db: AsyncSession, interview_id: UUID, n: int, trend: dict[UUID, f
     )
 
 
+async def _lock_candidate(db: AsyncSession, candidate_id: UUID) -> Candidate | None:
+    """The candidate row as it is now, locked until commit against other changes."""
+    return await db.scalar(
+        select(Candidate)
+        .where(Candidate.id == candidate_id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    )
+
+
+async def _lock_interview(db: AsyncSession, interview_id: UUID) -> Interview | None:
+    """The interview row, locked until commit, waiting a short time if another answer holds it.
+
+    FOR NO KEY UPDATE: the model client inserts an llm_calls row that references this interview
+    from its own transaction, and a plain FOR UPDATE would block that insert forever.
+    """
+    try:
+        async with db.begin_nested():  # so that a failed wait leaves the session usable
+            await db.execute(sql(f"SET LOCAL lock_timeout = {LOCK_WAIT_MS}"))
+            interview = await db.scalar(
+                select(Interview)
+                .where(Interview.id == interview_id)
+                .with_for_update(key_share=True)
+                .execution_options(populate_existing=True)
+            )
+            await db.execute(sql("SET LOCAL lock_timeout TO DEFAULT"))
+            return interview
+    except DBAPIError as err:
+        if getattr(err.orig, "sqlstate", None) != _LOCK_NOT_AVAILABLE:
+            raise
+        raise AnswerInProgressError("still working on your last answer") from err
+
+
 async def start_interview(
     db: AsyncSession,
     candidate_id: UUID,
     embedder: Embedder,
     mode: Literal["text", "voice"] = "text",
 ) -> tuple[Interview, Turn]:
-    """Create the interview over the owner's open roles and save its first line. Commits."""
-    candidate = await db.get(Candidate, candidate_id)
+    """Create the interview over the owner's open roles and save its first line. Commits.
+
+    If the candidate already has an interview in progress, returns that one with its last line.
+    """
+    candidate = await _lock_candidate(db, candidate_id)  # simultaneous starts take turns
     if candidate is None:
         raise LookupError(f"no candidate {candidate_id}")
+    current = await db.scalar(
+        select(Interview)
+        .where(Interview.candidate_id == candidate_id, Interview.status == "in_progress")
+        .order_by(Interview.started_at.desc())
+        .limit(1)
+        .execution_options(populate_existing=True)
+    )
+    if current is not None:
+        line = (
+            await db.scalars(
+                select(TurnRow)
+                .where(TurnRow.interview_id == current.id, TurnRow.speaker == "interviewer")
+                .order_by(TurnRow.n.desc())
+                .limit(1)
+            )
+        ).one()
+        await db.commit()  # releases the lock
+        return current, Turn(text=line.text, phase=line.phase, done=False)
     roles = await _role_views(db, Role.owner_id == candidate.owner_id, Role.status == "open")
     if not roles:
         raise NoOpenRolesError("there are no open roles to interview for")
@@ -169,26 +235,26 @@ async def start_interview(
 
 
 async def run_turn(
-    interview_id: UUID, text: str, *, db: AsyncSession, llm: LLMClient, embedder: Embedder
+    interview_id: UUID,
+    text: str,
+    *,
+    db: AsyncSession,
+    llm: LLMClient,
+    embedder: Embedder,
+    last_seen_n: int | None = None,
 ) -> Turn:
     """Take one answer: load the interview, run the engine, save the exchange. Commits.
 
     The interview row stays locked from load to commit, so simultaneous answers are taken one
-    after the other.
+    after the other; one that waits too long raises AnswerInProgressError. `last_seen_n` is the
+    number of the last turn the candidate saw; if there is a newer one, StaleAnswerError is raised.
     """
     if not text.strip():
         raise InvalidAnswerError("the answer is empty")
     if len(text) > MAX_ANSWER_CHARS:
         raise InvalidAnswerError(f"the answer is longer than {MAX_ANSWER_CHARS:,} characters")
 
-    # FOR NO KEY UPDATE: the model client inserts an llm_calls row that references this interview
-    # from its own transaction, and a plain FOR UPDATE would block that insert forever.
-    interview = await db.scalar(
-        select(Interview)
-        .where(Interview.id == interview_id)
-        .with_for_update(key_share=True)
-        .execution_options(populate_existing=True)
-    )
+    interview = await _lock_interview(db, interview_id)
     if interview is None:
         raise LookupError(f"no interview {interview_id}")
     if interview.status != "in_progress":
@@ -202,6 +268,9 @@ async def run_turn(
             select(TurnRow).where(TurnRow.interview_id == interview.id).order_by(TurnRow.n)
         )
     ).all()
+    last = rows[-1]
+    if last_seen_n is not None and last_seen_n != last.n:
+        raise StaleAnswerError("there is a newer question than the one this answers")
     engine = InterviewEngine(
         llm,
         embedder,
@@ -215,7 +284,6 @@ async def run_turn(
     turn = await engine.respond(text)
     replied = datetime.now(UTC)
 
-    last = rows[-1]
     answer = TurnRow(
         interview_id=interview.id,
         n=last.n + 1,
@@ -251,6 +319,8 @@ async def run_turn(
     if turn.done:
         interview.status = "completed"
         interview.ended_at = replied
+        # The model call took a while: the recruiter may have changed the stage or the email.
+        candidate = await _lock_candidate(db, candidate.id)
         _advance_stage(db, candidate, "interview_done")
         if not candidate.email and EMAIL in engine.state.facts:
             candidate.email = engine.state.facts[EMAIL]

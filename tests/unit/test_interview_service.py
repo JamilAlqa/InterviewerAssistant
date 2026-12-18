@@ -4,7 +4,7 @@ import asyncio
 import uuid
 
 import pytest
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, update
 
 from app.db.models import (
     Candidate,
@@ -20,16 +20,19 @@ from app.db.models import (
 )
 from app.db.models import Turn as TurnRow
 from app.embeddings.fake import FakeEmbedder
+from app.interview import service
 from app.interview.engine import FALLBACKS
 from app.interview.service import (
+    AnswerInProgressError,
     InvalidAnswerError,
     NoOpenRolesError,
+    StaleAnswerError,
     run_turn,
     start_interview,
 )
 from app.interview.state import InterviewFinishedError, InterviewState
 from app.llm.client import FakeLLM, LLMError
-from tests.unit.interview_helpers import card, decision, profile, unit
+from tests.unit.interview_helpers import card, covers, decision, profile, unit
 
 
 async def seed(db, n_roles=2, status="open", resume_axis=0, **cand):
@@ -145,13 +148,33 @@ async def test_start_does_not_move_a_later_stage_back(session):
     assert cand.stage == "reviewed"
 
 
+async def test_start_returns_the_interview_in_progress(session):
+    cand, _ = await seed(session)
+    first, _ = await start_interview(session, cand.id, FakeEmbedder())
+    llm = FakeLLM([decision("Good. What is next?")])
+    await run_turn(first.id, "a full answer", db=session, llm=llm, embedder=FakeEmbedder())
+    again, turn = await start_interview(session, cand.id, FakeEmbedder())
+    assert again.id == first.id
+    assert (turn.text, turn.phase, turn.done) == ("Good. What is next?", "opening", False)
+    assert len(await turns_of(session, first.id)) == 3
+
+
+async def test_completed_interview_does_not_block_a_new_one(session):
+    cand, _ = await seed(session)
+    first, _ = await start_interview(session, cand.id, FakeEmbedder())
+    first.status = "completed"
+    await session.commit()
+    again, _ = await start_interview(session, cand.id, FakeEmbedder())
+    assert again.id != first.id
+
+
 # --- one exchange ---
 
 
 async def test_run_turn_saves_both_turns_state_chunk_and_trend(session):
     cand, roles = await seed(session)
     interview, _ = await start_interview(session, cand.id, FakeEmbedder())
-    llm = FakeLLM([decision("Thanks. What next?", topics_covered=["current_role"])])
+    llm = FakeLLM([decision("Thanks. What next?", **covers("current_role"))])
     answer = "I run data pipelines"
     turn = await run_turn(interview.id, answer, db=session, llm=llm, embedder=FakeEmbedder())
     assert (turn.text, turn.done) == ("Thanks. What next?", False)
@@ -228,7 +251,29 @@ async def test_unknown_interview(session):
         await run_turn(uuid.uuid4(), "hi", db=session, llm=FakeLLM([]), embedder=FakeEmbedder())
 
 
+async def test_answer_to_a_question_not_seen_is_refused(session):
+    cand, _ = await seed(session)
+    interview, _ = await start_interview(session, cand.id, FakeEmbedder())
+    args = dict(db=session, llm=FakeLLM([decision()]), embedder=FakeEmbedder())
+    await run_turn(interview.id, "a full answer", last_seen_n=1, **args)
+    with pytest.raises(StaleAnswerError):
+        await run_turn(interview.id, "a full answer", last_seen_n=1, **args)
+    assert len(await turns_of(session, interview.id)) == 3
+
+
 # --- finish ---
+
+
+async def test_correction_survives_a_failed_goodbye_in_the_transcript(session):
+    cand, _ = await seed(session)
+    interview, _ = await start_interview(session, cand.id, FakeEmbedder())
+    await set_state(session, interview, phase="close")
+    llm = FakeLLM([LLMError("x")])
+    turn = await run_turn(
+        interview.id, "Make it three weeks", db=session, llm=llm, embedder=FakeEmbedder()
+    )
+    assert turn.done
+    assert (await turns_of(session, interview.id))[1].text == "Make it three weeks"
 
 
 async def test_done_completes_interview_moves_stage_and_copies_email(session):
@@ -319,3 +364,79 @@ async def test_simultaneous_answers_are_taken_one_after_the_other(committed_db):
         assert [r.speaker[0] for r in rows] == ["i", "c", "i", "c", "i"]
         saved = await db.get(Interview, interview.id)
         assert InterviewState.model_validate(saved.state).turn_count == 2
+
+
+async def test_waiting_for_a_busy_interview_ends_in_a_clear_error(committed_db, monkeypatch):
+    monkeypatch.setattr(service, "LOCK_WAIT_MS", 100)
+    async with committed_db() as db:
+        cand, _ = await seed(db)
+        interview, _ = await start_interview(db, cand.id, FakeEmbedder())
+    async with committed_db() as holder, committed_db() as db:
+        await holder.execute(
+            select(Interview).where(Interview.id == interview.id).with_for_update(key_share=True)
+        )
+        args = dict(db=db, llm=FakeLLM([decision()]), embedder=FakeEmbedder())
+        with pytest.raises(AnswerInProgressError, match="still working on your last answer"):
+            await run_turn(interview.id, "a full answer", **args)
+        # The session still works, and so does the next try once the lock is free.
+        assert await db.scalar(select(func.count()).select_from(Interview)) == 1
+        await holder.rollback()
+        assert (await run_turn(interview.id, "a full answer", **args)).text
+
+
+async def test_lock_wait_limit_does_not_stay_on_the_transaction(committed_db):
+    seen = []
+
+    class Peek(FakeEmbedder):
+        def __init__(self, db):
+            self.db = db
+
+        async def embed(self, texts):
+            seen.append(await self.db.scalar(text("SHOW lock_timeout")))
+            return await super().embed(texts)
+
+    async with committed_db() as db:
+        cand, _ = await seed(db)
+        interview, _ = await start_interview(db, cand.id, FakeEmbedder())
+        llm = FakeLLM([decision()])
+        await run_turn(interview.id, "a full answer", db=db, llm=llm, embedder=Peek(db))
+    assert seen == ["0"]
+
+
+async def test_simultaneous_starts_give_one_interview(committed_db):
+    async with committed_db() as db:
+        cand, _ = await seed(db)
+
+    async def start():
+        async with committed_db() as db:
+            return await start_interview(db, cand.id, FakeEmbedder())
+
+    results = await asyncio.gather(*(start() for _ in range(4)))
+    assert len({interview.id for interview, _ in results}) == 1
+    assert len({turn.text for _, turn in results}) == 1
+    async with committed_db() as db:
+        assert await db.scalar(select(func.count()).select_from(Interview)) == 1
+
+
+async def test_changes_made_during_the_model_call_are_not_overwritten(committed_db):
+    """The recruiter moves the stage and an email arrives while the model is speaking."""
+    async with committed_db() as db:
+        cand, _ = await seed(db, email=None, profile=profile(email=None).model_dump())
+        interview, _ = await start_interview(db, cand.id, FakeEmbedder())
+        await set_state(db, interview, phase="close", facts={"email": "dana@said.test"})
+
+    class Meanwhile:
+        async def parse(self, **kw):
+            async with committed_db() as s, s.begin():
+                await s.execute(
+                    update(Candidate)
+                    .where(Candidate.id == cand.id)
+                    .values(stage="reviewed", email="dana@typed.test")
+                )
+            return decision("Thanks. Goodbye.")
+
+    async with committed_db() as db:
+        await run_turn(interview.id, "All good", db=db, llm=Meanwhile(), embedder=FakeEmbedder())
+    async with committed_db() as db:
+        now = await db.get(Candidate, cand.id)
+        assert (now.stage, now.email) == ("reviewed", "dana@typed.test")

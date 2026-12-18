@@ -32,8 +32,13 @@ class InterviewState(BaseModel):
     phase: Phase = "opening"  # the phase of the last spoken reply
     turn_count: int = 0  # candidate turns
     started_at: datetime
-    covered_topics: list[str] = []
+    active_seconds: float = 0.0  # time spent talking; a break between answers hardly counts
+    last_active_at: datetime
+    covered_topics: list[str] = []  # each has a fact below or is in declined_topics
+    declined_topics: list[str] = []
     roles_in_play: list[UUID]
+    # As reported by the model. An answer it failed on is only in the transcript, which is the
+    # record, until a later turn picks it up.
     facts: dict[str, str] = {}
     role_ids: list[UUID]  # every role the interview started with; fixes the cached role list
     narrowing_turns: int = 0
@@ -41,6 +46,7 @@ class InterviewState(BaseModel):
     ready_to_close: bool = False  # the model said so during depth
     open_question: bool = True  # the last question asked for more than a short fact
     followed_up: bool = False  # the last reply already followed up on a short answer
+    failures: int = 0  # model failures in a row
 
 
 class Fact(BaseModel):
@@ -49,11 +55,18 @@ class Fact(BaseModel):
 
 
 class TurnDecision(BaseModel):
-    """What the model returns each turn. Facts are a list: strict schemas forbid free keys."""
+    """What the model returns each turn. Facts are a list: strict schemas forbid free keys.
+
+    `improper_request` and `ask_about` are not used in code. They come before `reply` so that the
+    model settles both before it writes what it says.
+    """
 
     topics_covered: list[str]
+    topics_declined: list[str]
     facts: list[Fact]
     drop_roles: list[str]
+    improper_request: bool
+    ask_about: str
     reply: str
     open_question: bool
     must_haves_asked: list[str]

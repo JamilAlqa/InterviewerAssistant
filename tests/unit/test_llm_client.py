@@ -305,3 +305,33 @@ def test_build_llm_rejects_other_providers(sm):
     s = Settings(_env_file=None, llm_provider="bedrock")
     with pytest.raises(LLMConfigError, match="bedrock"):
         build_llm("interview", sm, settings=s)
+
+
+async def test_deadline_covers_retries_and_is_logged(sm):
+    calls = []
+
+    async def handler(request):
+        calls.append(request)
+        if len(calls) == 1:
+            return httpx.Response(529, json={"error": {"message": "busy"}})
+        await asyncio.sleep(30)
+
+    client = anthropic.AsyncAnthropic(
+        api_key="test",
+        max_retries=2,
+        http_client=anthropic.DefaultAsyncHttpxClient(transport=httpx.MockTransport(handler)),
+    )
+    llm = AnthropicLLM(model="claude-test", sessionmaker=sm, client=client, deadline_s=1.5)
+    purpose = _purpose()
+    with pytest.raises(LLMError, match="1.5"):
+        await asyncio.wait_for(_call(llm, purpose), 5)
+    assert len(calls) == 2  # the retry ran inside the same deadline
+    (row,) = await _rows(sm, purpose)
+    assert row.stop_reason == "error:TimeoutError"
+
+
+def test_only_the_interview_client_has_a_deadline(sm):
+    made = {k: build_llm(k, sm, client=object()) for k in ("interview", "scoring", "ingest")}
+    assert {k: v.deadline_s for k, v in made.items()} == {
+        "interview": 20.0, "scoring": None, "ingest": None,
+    }  # fmt: skip

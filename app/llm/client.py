@@ -4,6 +4,7 @@ Every call, including refusals, cut-off replies and API errors, writes one `llm_
 own short transaction, so a caller's rollback does not lose it.
 """
 
+import asyncio
 import logging
 import time
 from typing import Any, Literal, Protocol, TypeVar
@@ -23,6 +24,10 @@ T = TypeVar("T", bound=BaseModel)
 
 # Haiku 5.5 thinks adaptively before it answers; leave room for the thinking and the JSON.
 DEFAULT_MAX_TOKENS = 8192
+
+# A candidate is waiting and the interview row is locked, so live turns give up early. The SDK's
+# own limits are far longer: 600 seconds per try and two retries.
+INTERVIEW_DEADLINE_S = 20.0
 
 
 class LLMError(Exception):
@@ -62,8 +67,11 @@ class AnthropicLLM:
         sessionmaker: async_sessionmaker[AsyncSession],
         client: Any | None = None,
         max_tokens: int = DEFAULT_MAX_TOKENS,
+        deadline_s: float | None = None,
     ) -> None:
+        """`deadline_s` limits a whole call, the SDK's retries included. None means no limit."""
         self.model = model
+        self.deadline_s = deadline_s
         self._sessionmaker = sessionmaker
         self._max_tokens = max_tokens
         # Built on first use so startup without credentials does not crash.
@@ -92,7 +100,7 @@ class AnthropicLLM:
             # messages.parse validates every text block before returning, even on a cut-off or
             # refused reply, and would raise without usage. So ask for the raw message, read
             # usage and stop reason, and only then validate the text ourselves.
-            response = await self._get_client().messages.create(
+            request = self._get_client().messages.create(
                 model=self.model,
                 max_tokens=self._max_tokens,
                 system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
@@ -105,6 +113,7 @@ class AnthropicLLM:
                     },
                 },
             )
+            response = await asyncio.wait_for(request, self.deadline_s)
             usage = response.usage
             stop_reason = response.stop_reason
             if stop_reason == "refusal":
@@ -125,6 +134,9 @@ class AnthropicLLM:
                 ) from err
         except LLMError:
             raise
+        except TimeoutError as err:
+            stop_reason = "error:TimeoutError"
+            raise LLMError(f"{purpose} model call took longer than {self.deadline_s} s") from err
         except (anthropic.AnthropicError, TypeError) as err:
             if isinstance(err, TypeError) and "authentication" not in str(err).lower():
                 raise  # a bug of ours, not a model failure
@@ -220,4 +232,9 @@ def build_llm(
         "scoring": settings.scoring_model,
         "ingest": settings.ingest_model,
     }[kind]
-    return AnthropicLLM(model=model, sessionmaker=sessionmaker, client=client)
+    return AnthropicLLM(
+        model=model,
+        sessionmaker=sessionmaker,
+        client=client,
+        deadline_s=INTERVIEW_DEADLINE_S if kind == "interview" else None,
+    )

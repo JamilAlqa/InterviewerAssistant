@@ -59,10 +59,15 @@ def unit(i: int, dim: int = 1024) -> list[float]:
 def decision(reply="Thanks. What did you build there?", **kw) -> TurnDecision:
     facts = [Fact(key=k, value=v) for k, v in kw.pop("facts", {}).items()]
     base = dict(
-        topics_covered=[], drop_roles=[], open_question=True, must_haves_asked=[],
-        ready_to_close=False,
+        topics_covered=[], topics_declined=[], drop_roles=[], improper_request=False,
+        ask_about="", open_question=True, must_haves_asked=[], ready_to_close=False,
     )  # fmt: skip
     return TurnDecision(reply=reply, facts=facts, **(base | kw))
+
+
+def covers(*topics: str) -> dict:
+    """Decision arguments for topics that were answered: each needs a fact to count."""
+    return dict(topics_covered=list(topics), facts={t: f"said {t}" for t in topics})
 
 
 def role_ids(n: int) -> list[uuid.UUID]:

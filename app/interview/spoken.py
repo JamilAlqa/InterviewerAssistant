@@ -1,0 +1,100 @@
+"""Fixed lines, the greeting name, and keeping hidden client names out of what is said aloud."""
+
+import re
+
+from app.interview.state import RoleView
+from app.roles.names import core_words
+
+NEUTRAL_QUESTIONS = (
+    "What else about your recent work would be good for me to know?",
+    "Is there a project you're proud of that we haven't talked about yet?",
+    "What would you want more of in your next role?",
+)
+_LEADS = ("Thanks, I've got that.", "Got it, thank you.", "Thanks for that.")
+FALLBACKS = tuple(f"{a} {q}" for a, q in zip(_LEADS, NEUTRAL_QUESTIONS, strict=True))
+CLOSE_QUESTION = "Is there anything you'd like to correct or add before we finish?"
+FALLBACK_CLOSE = (
+    "Thank you, that covers what I wanted to ask. A recruiter will review our whole conversation "
+    f"and follow up on next steps. {CLOSE_QUESTION}"
+)
+# True even when the call failed: the last answer is in the saved transcript.
+FALLBACK_GOODBYE = (
+    "Thank you, I've added that to the conversation for the recruiter. It was good talking with "
+    "you. Goodbye."
+)
+
+_TITLES = {"dr", "mr", "mrs", "ms", "miss", "mx", "prof", "professor", "sir"}
+_CREDENTIALS = {
+    "phd", "md", "mba", "ms", "msc", "ma", "bs", "bsc", "ba", "mphil", "dphil", "edd", "jd", "esq",
+    "pe", "pmp", "cpa", "cfa", "cissp", "rn", "dds", "jr", "sr", "ii", "iii", "iv",
+}  # fmt: skip
+_NAME = re.compile(r"[^\W\d_]+(?:['\u2019-][^\W\d_]+)*")
+_SENTENCE = re.compile(r"\S.*?(?:[.!?]+[\"'\u2019\u201d)]*(?=\s+[\"'\u201c(]?[A-Z])|$)", re.DOTALL)
+
+
+def next_neutral(last_line: str | None) -> int:
+    """Which neutral line comes next, so the same one is not said twice in a row."""
+    for i, question in enumerate(NEUTRAL_QUESTIONS):
+        if last_line and last_line.endswith(question):
+            return (i + 1) % len(NEUTRAL_QUESTIONS)
+    return 0
+
+
+def first_name(name: str) -> str | None:
+    """The name to greet with, or None when it is not clear which word that is."""
+
+    def plain(words: list[str]) -> list[str]:
+        return [w for w in words if w.replace(".", "").lower() not in _CREDENTIALS]
+
+    before, *rest = name.split(",")
+    after = plain(" ".join(rest).split())
+    family = before.split()
+    family = family[:1] + plain(family[1:])  # the first word may be initials, as in "JD Smith"
+    if after:  # "Smith, Jane"; with more words before the comma it could be anything
+        given = after if len(family) == 1 else []
+    else:  # "Jane Smith" or "Jane Smith, PhD"; "Smith, PhD" may be a family name
+        given = family if not rest or len(family) > 1 else []
+    if given and given[0].rstrip(".").lower() in _TITLES:
+        given = given[1:]
+        if len(given) < 2 and not after:  # "Dr. Lee" is a family name
+            return None
+    if not given or not _NAME.fullmatch(given[0]) or len(given[0]) == 1:
+        return None
+    return given[0].title() if name.isupper() or name.islower() else given[0]
+
+
+def _hidden_name(client_name: str) -> re.Pattern[str] | None:
+    """The whole core name in any case, or its first two words as a name. Never one leading word.
+
+    A one-word name matches only with a capital, so "a stripe" is not "Stripe".
+    """
+    words = core_words(client_name)
+    if not words:
+        return None
+    sep = r"[^A-Za-z0-9]{0,3}"
+    capital = [f"{re.escape(w[0].upper())}(?i:{re.escape(w[1:])})" for w in words[:2]]
+    options = [sep.join(capital)]
+    if len(words) > 1:
+        options.append(f"(?i:{sep.join(re.escape(w) for w in words)})")
+    return re.compile(rf"(?<![A-Za-z0-9])(?:{'|'.join(options)})(?![a-z0-9])")
+
+
+def drop_hidden(reply: str, roles: list[RoleView]) -> str:
+    """The reply without any sentence that names a hidden client.
+
+    Sentences are dropped, never edited: a substitute for the name would confirm a guess.
+    """
+    spans = [
+        m.span()
+        for r in roles
+        if r.client_name and not r.is_public and (p := _hidden_name(r.client_name))
+        for m in p.finditer(reply)
+    ]
+    if not spans:
+        return reply
+    kept = [
+        s.group().strip()
+        for s in _SENTENCE.finditer(reply)
+        if not any(a < s.end() and b > s.start() for a, b in spans)
+    ]
+    return " ".join(kept)
