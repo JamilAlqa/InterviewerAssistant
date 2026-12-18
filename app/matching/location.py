@@ -1,57 +1,96 @@
 """Whether where the candidate is fits where the role is. Pure functions, no guessing."""
 
 import re
+from dataclasses import dataclass
+from typing import Literal
 
-from app.matching.signals import is_us_location
+from app.matching.signals import _STATES, is_us_location
 
+YesNo = Literal["yes", "no", "not_said"]
 _COUNTRY_WIDE = {"united states", "usa", "us", "u.s.", "u.s.a.", "remote", "anywhere", "nationwide",
                  "united states (remote)", "remote (us)", "us remote", "remote, us"}  # fmt: skip
+# Other names of the same US city.
+_SAME_CITY = {
+    "nyc": "new york", "new york city": "new york", "manhattan": "new york",
+    "brooklyn": "new york", "queens": "new york", "the bronx": "new york", "bronx": "new york",
+    "staten island": "new york", "sf": "san francisco", "dc": "washington", "d.c.": "washington",
+    "washington dc": "washington", "washington d.c.": "washington", "philly": "philadelphia",
+    "vegas": "las vegas",
+}  # fmt: skip
+_MODES = {
+    "onsite": re.compile(r"on[- ]?site|in[- ](?:the[- ])?office|in[- ]person"),
+    "hybrid": re.compile(r"hybrid"),
+    "remote": re.compile(r"remote"),
+}
 
 
-_REMOTE_ONLY = re.compile(
-    r"remote[- ]only|only remote|fully remote|100% remote|strictly remote|must be remote|"
-    r"remote work only|only (?:want|looking for|do|work) (?:\w+ ){0,2}remote"
-)
-_RELOCATING = re.compile(r"relocat|move to|moving to|willing to move|commut|open to moving")
-_NEGATING = re.compile(
-    r"\b(?:not|never|outside|far from|other than|except|no longer|used to be|moved from|"
-    r"from)\b|n't\b"
-)
+@dataclass(frozen=True)
+class StatedLocation:
+    """Where the candidate says they are and what they accept, as read from the interview."""
+
+    city: str = ""
+    state: str = ""
+    country: str = ""
+    relocation: Literal["places", "anywhere", "no", "not_said"] = "not_said"
+    relocate_to: tuple[str, ...] = ()
+    onsite: YesNo = "not_said"
+    hybrid: YesNo = "not_said"
+    remote: YesNo = "not_said"
+    turn_n: int | None = None  # where they spoke about relocating
 
 
-def location_fit(stated: str | None, role_location: str, work_model: str) -> bool | None:
+def _city(name: str) -> str:
+    low = re.sub(r"\s+", " ", name).strip().lower()
+    return _SAME_CITY.get(low, low)
+
+
+def _state(name: str) -> str:
+    """The full name in lower case of a US state, from its name or two-letter code, else ""."""
+    name = name.strip()
+    full = _STATES.get(name.upper(), name).lower()
+    return full if full in {s.lower() for s in _STATES.values()} else ""
+
+
+def _in_us(s: StatedLocation) -> bool | None:
+    if s.city.strip().lower() in _SAME_CITY:
+        return True
+    # The city keeps its place: signals reads a two-letter state only after a comma.
+    rest = [p for p in (s.state, s.country) if p.strip()]
+    return is_us_location(", ".join([s.city or "-", *rest]))
+
+
+def _same_city(s: StatedLocation, role_location: str) -> bool:
+    city, *rest = re.split(r"[,(]", role_location)
+    if not s.city or _city(s.city) != _city(city):
+        return False
+    mine, theirs = _state(s.state), _state(rest[0]) if rest else ""
+    return not (mine and theirs) or mine == theirs
+
+
+def location_fit(
+    stated: StatedLocation | None, role_location: str, work_model: str
+) -> bool | None:
     """True, False, or None when it cannot be told.
 
-    Uses signals.is_us_location on both sides. A US candidate and a US role open across the
-    country (remote, or the whole of the US) fit; a US candidate and a non-US role, or the other
-    way round, do not. A role tied to a city (onsite or hybrid) fits only when the candidate names
-    that city; otherwise it is None, since two US places say nothing about the distance. Two
-    places outside the US are None too: the country is not compared.
+    False: the candidate turned down every work model the role has, or is in another country (the
+    US against the rest, with signals.is_us_location) and did not offer to move. True: a US
+    candidate and a role open across the US (remote, or placed in the whole country), or a role
+    tied to the city the candidate is in. Everything else is None: two US cities say nothing about
+    the distance, a wish to relocate is for the recruiter to confirm, and two places outside the US
+    are not compared.
     """
-    candidate_us = is_us_location(stated or "")
-    role_us = is_us_location(role_location)
-    if candidate_us is None or role_us is None:
+    if stated is None:
+        return None
+    role_us, candidate_us = is_us_location(role_location), _in_us(stated)
+    if role_us is None or candidate_us is None:
         return None
     if candidate_us != role_us:
-        return False
+        return None if stated.relocation in ("places", "anywhere") else False
     if not candidate_us:
         return None
-    mode = work_model.lower()
-    nationwide = role_location.strip().lower() in _COUNTRY_WIDE or (
-        "remote" in mode and "hybrid" not in mode and "onsite" not in mode
-    )
-    if nationwide:
+    modes = [m for m, pattern in _MODES.items() if pattern.search(work_model.lower())]
+    if modes and all(getattr(stated, m) == "no" for m in modes):
+        return False
+    if modes == ["remote"] or role_location.strip().lower() in _COUNTRY_WIDE:
         return True
-    said = (stated or "").lower().replace("\u2019", "'")
-    if _REMOTE_ONLY.search(said):
-        return False  # a city-bound role, and they will only work remotely
-    city = re.split(r"[,(]", role_location)[0].strip().lower()
-    if not city or _RELOCATING.search(said):
-        return None
-    for m in re.finditer(rf"(?<!\w){re.escape(city)}(?!\w)", said):
-        clause = re.split(r"[,;.!?]|\bbut\b", said[: m.start()])[-1]
-        if not _NEGATING.search(clause) and not _NEGATING.search(
-            re.split(r"[,;.!?]", said[: m.start()])[-1]
-        ):
-            return True
-    return None
+    return True if _same_city(stated, role_location) else None

@@ -1,16 +1,21 @@
 """The scoring pass: a finished interview and the resume, one match per open role.
 
-One structured model call per role says, for each requirement, met / contradicted / unknown with
-a quote. Code decides what counts: a quote must be verbatim in the resume or in a candidate turn
-(app.matching.quotes), the score is computed here, and pay fit, location fit, the work
-authorization flag and the verify-on-call list come from the candidate's statements, never from
-the model. Nothing here changes a score except the verified verdicts.
+The model reads language, code checks the result. Three kinds of call:
+
+  scoring          one per role: for each requirement met / contradicted / unknown, with a quote
+  scoring_answers  one per interview: work authorization, pay and location (app.matching.answers)
+  scoring_check    one per interview: a second, independent reading of every claim of the per-role
+                   calls (app.matching.claims)
+
+Code decides what counts: a quote must be verbatim in the resume or in a candidate turn, a claim
+needs both readings, and the score, the ranks, the fits and the summary are computed here. Nothing
+changes a score except the verified verdicts.
 """
 
 import asyncio
 import logging
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Literal
@@ -36,19 +41,28 @@ from app.db.models import Turn as TurnRow
 from app.interview.protected import mentions_protected
 from app.interview.state import EMAIL, FACT_KEYS, InterviewState
 from app.llm.client import LLMClient, LLMError
+from app.matching.answers import (
+    CheckedAnswers,
+    StatedPay,
+    WorkAuth,
+    check_answers,
+    read_answers,
+    transcript_lines,
+)
+from app.matching.claims import Claim, second_reading
 from app.matching.experience import Experience, experience, jobs_as_dicts
-from app.matching.location import location_fit
-from app.matching.pay import pay_fit, stated_pay
+from app.matching.location import StatedLocation, location_fit
+from app.matching.pay import pay_fit
 from app.matching.quotes import (
     find_quote_span,
     has_content,
+    line_around,
     locate_quote,
-    negated_before,
+    sentence_around,
+    shorten,
 )
-from app.matching.signals import is_us_location
-from app.matching.work_auth_spoken import WorkAuthReading, read_work_auth
 from app.matching.years import total_years
-from app.roles.names import scrub_client_name
+from app.roles.names import drop_client_keywords, scrub_client_name
 from app.roles.schemas import RoleCard
 
 log = logging.getLogger(__name__)
@@ -60,6 +74,9 @@ FAILED_SUMMARY = "Scoring failed for this role and needs a manual look."
 FAILED_NOTE = "Scoring could not be completed for this role: review the resume and transcript"
 SCANNED_NOTE = "Resume was scanned: check it against the original"
 NO_RESUME_NOTE = "No resume on file"
+ANSWERS_NOTE = (
+    "Work authorization, pay and location answers could not be read: check the transcript"
+)
 LATE_RESUME_NOTE = "Resume was added after the interview started: check what it adds"
 _PROMPT = (Path(__file__).parent.parent / "llm" / "prompts" / "scoring.md").read_text()
 SYSTEM = _PROMPT.strip()
@@ -351,9 +368,7 @@ def _material_text(m: _Material, today: date) -> str:
             "do not guess their length."
         )
     lines += ["", "== Interview transcript ==", "Candidate turns are the only evidence."]
-    for n, speaker, text in m.turns:
-        lines.append(f"Turn {n} ({speaker}): {text}")
-    return "\n".join(lines)
+    return "\n".join(lines + transcript_lines(m.turns))
 
 
 def _role_text(role: _RoleData, m: _Material, today: date) -> str:
@@ -372,12 +387,15 @@ def _role_text(role: _RoleData, m: _Material, today: date) -> str:
     lines += ["", "Requirements (return one judgment for each id):"]
     for req in role.reqs:
         kind = "must-have" if req.kind == "must" else "nice-to-have"
-        hide = role.client_name or ""
-        label = scrub_client_name(req.label, hide)
-        desc = scrub_client_name(req.description, hide)
-        words = ", ".join(scrub_client_name(k, hide) for k in req.keywords)
-        lines.append(f"- id {req.id} | {kind} | {label}: {desc} | recognize by: {words}")
+        words = ", ".join(drop_client_keywords(req.keywords, role.client_name))
+        signs = f" | recognize by: {words}" if words else ""
+        lines.append(f"- id {req.id} | {kind} | {_requirement_text(req, role)}{signs}")
     return "\n".join(lines)
+
+
+def _requirement_text(req: _Req, role: _RoleData) -> str:
+    hide = role.client_name or ""
+    return f"{scrub_client_name(req.label, hide)}: {scrub_client_name(req.description, hide)}"
 
 
 def _messages(material: str, role_part: str) -> list[dict]:
@@ -395,58 +413,47 @@ def _messages(material: str, role_part: str) -> list[dict]:
 # ---- checking what the model said ------------------------------------------------------------
 
 
-def _locate(
-    j: Judgment, quote: str, m: _Material
-) -> tuple[str, str, tuple[int, int], int | None] | None:
-    """(exact words, the text they sit in, their span, turn number) if the quote is really there."""
+def _locate(j: Judgment, m: _Material) -> tuple[str, tuple[int, int], int | None] | None:
+    """(the text the quote sits in, its span there, turn number) if it is really there."""
     if j.source == "resume":
-        span = find_quote_span(quote, m.resume_text)
-        if span is None:
-            return None
-        return m.resume_text[span[0] : span[1]], m.resume_text, span, None
-    if j.source == "transcript":
-        found = locate_quote(quote, m.turns, j.turn)
-        if found is None:
-            return None
-        turn_n, exact = found
-        text = next(t for n, speaker, t in m.turns if n == turn_n and speaker == "candidate")
-        span = find_quote_span(exact, text)
-        return (exact, text, span, turn_n) if span else None
-    return None
-
-
-def _check(j: Judgment, req: _Req, m: _Material) -> Evidence | None:
-    """The judgment as evidence if its quote holds up, else None.
-
-    The quote must be in the resume or in a candidate turn; must say something (not just "Yes, I
-    have"); must not be a piece cut out of a negation ("managed people" from "never managed
-    people"); and is stored as the exact words of the source, not the model's rendering.
-    """
-    quote = j.quote.strip()
-    if j.verdict == "unknown" or not quote:
-        return None
-    found = _locate(j, quote, m)
+        span = find_quote_span(j.quote, m.resume_text)
+        return (m.resume_text, span, None) if span else None
+    found = locate_quote(j.quote, m.turns, j.turn) if j.source == "transcript" else None
     if found is None:
         return None
-    exact, text, span, turn_n = found
-    if mentions_protected(exact) or not has_content(exact, [req.label, *req.keywords]):
+    text = next(t for n, speaker, t in m.turns if n == found[0] and speaker == "candidate")
+    span = find_quote_span(j.quote, text)
+    return (text, span, found[0]) if span else None
+
+
+def _claim_from(j: Judgment, req: _Req, role: _RoleData, m: _Material) -> Claim | None:
+    """The judgment as a claim for the second reading, or None if its quote does not hold up.
+
+    The quote must be in the resume or in a candidate turn, say something on its own (not just
+    "Yes, I have") and touch no protected topic. What is kept is the whole sentence around it, or
+    the line or bullet of a resume, in the exact words of the source.
+    """
+    if j.verdict == "unknown" or (found := _locate(j, m)) is None:
         return None
-    if negated_before(text, span):
+    text, span, turn_n = found
+    around = line_around(text, span) if turn_n is None else sentence_around(text, span)
+    start, end = shorten(text, around, span)
+    if mentions_protected(text[start:end]):
         return None
-    return Evidence(
-        requirement_id=req.id, verdict=j.verdict, quote=exact,
-        source="resume" if j.source == "resume" else "transcript", turn_n=turn_n,
+    if not has_content(text[start:end], [req.label, *req.keywords]):
+        return None
+    return Claim(
+        requirement=_requirement_text(req, role), verdict=j.verdict,
+        words=text[around[0] : around[1]], quote=text[start:end],
+        source="resume" if turn_n is None else "transcript", turn_n=turn_n,
     )  # fmt: skip
 
 
-def _evidence(role: _RoleData, scoring: RoleScoring, m: _Material) -> list[Evidence]:
-    """One piece of evidence per requirement.
-
-    Unknown ids are ignored, a second judgment for an id is ignored, a missing requirement is
-    unknown.
-    """
+def _claims(role: _RoleData, scoring: RoleScoring, m: _Material) -> dict[uuid.UUID, Claim]:
+    """At most one claim per requirement. Unknown ids and a second judgment for an id are
+    ignored."""
     reqs = {r.id: r for r in role.reqs}
-    by_req: dict[uuid.UUID, Evidence] = {}
+    claims: dict[uuid.UUID, Claim] = {}
     seen: set[uuid.UUID] = set()
     for j in scoring.judgments:
         try:
@@ -456,19 +463,32 @@ def _evidence(role: _RoleData, scoring: RoleScoring, m: _Material) -> list[Evide
         if rid not in reqs or rid in seen:
             continue
         seen.add(rid)
-        checked = _check(j, reqs[rid], m)
-        if checked is not None:
-            by_req[rid] = checked
-    return [by_req.get(r.id) or Evidence(requirement_id=r.id, verdict="unknown") for r in role.reqs]
+        claim = _claim_from(j, reqs[rid], role, m)
+        if claim is not None:
+            claims[rid] = claim
+    return claims
 
 
-def _tally(role: _RoleData, evidence: list[Evidence]) -> tuple[int, int, int, int]:
+def _evidence(role: _RoleData, agreed: dict[uuid.UUID, Claim]) -> list[Evidence]:
+    """One piece of evidence per requirement; without an agreed claim it is unknown."""
+    out = []
+    for r in role.reqs:
+        c = agreed.get(r.id)
+        out.append(
+            Evidence(requirement_id=r.id, verdict=c.verdict, quote=c.quote, source=c.source,
+                     turn_n=c.turn_n)
+            if c
+            else Evidence(requirement_id=r.id, verdict="unknown")
+        )  # fmt: skip
+    return out
+
+
+def _tally(role: _RoleData, evidence: list[Evidence]) -> tuple[int, int, int]:
     kind = {r.id: r.kind for r in role.reqs}
     met = sum(e.verdict == "met" and kind[e.requirement_id] == "must" for e in evidence)
     contra = sum(e.verdict == "contradicted" and kind[e.requirement_id] == "must" for e in evidence)
     nice = sum(e.verdict == "met" and kind[e.requirement_id] == "nice" for e in evidence)
-    unknown = sum(e.verdict == "unknown" and kind[e.requirement_id] == "must" for e in evidence)
-    return met, contra, nice, unknown
+    return met, contra, nice
 
 
 def _summary(role: _RoleData, evidence: list[Evidence]) -> str:
@@ -513,25 +533,33 @@ def _summary(role: _RoleData, evidence: list[Evidence]) -> str:
 # ---- fits, flags, checks for the call --------------------------------------------------------
 
 
-def _stated_location(m: _Material) -> str | None:
-    for text in (m.state.facts.get("location_work_model"), m.profile.location):
-        if text and is_us_location(text) is not None:
-            return text
-    return None
+def _location(m: _Material, stated: StatedLocation | None) -> StatedLocation | None:
+    """What they said in the interview; where it names no place, the place on the resume."""
+    stated = stated or StatedLocation()
+    if not (stated.city or stated.state or stated.country) and m.profile.location:
+        city, *rest = [p.strip() for p in m.profile.location.split(",")]
+        stated = replace(
+            stated, city=city, state=rest[0] if rest else "", country=", ".join(rest[1:])
+        )
+    return stated
 
 
-def _common_lines(m: _Material, auth: WorkAuthReading) -> list[str]:
+def _common_lines(m: _Material, answers: CheckedAnswers) -> list[str]:
     """Checks for the call that do not depend on how the model judged a role."""
     lines = []
     state = m.state
+    answered = {
+        "work_authorization": True,  # has its own lines
+        EMAIL: m.email_known,
+        "pay_expectation": answers.pay.reached,
+        "location_work_model": answers.location is not None,
+    }
     for topic in FACT_KEYS:
-        if topic == "work_authorization" or (topic == EMAIL and m.email_known):
-            continue
-        if topic in state.facts:
+        if answered.get(topic) or topic in state.facts:
             continue
         declined = " (declined to say)" if topic in state.declined_topics else ""
         lines.append(f"Ask about {_TOPIC_LABELS[topic]}{declined}")
-    lines += auth.verify
+    lines += answers.auth.verify + answers.pay.verify
     if not m.has_resume:
         lines.append(NO_RESUME_NOTE)
     elif m.scanned:
@@ -542,15 +570,21 @@ def _common_lines(m: _Material, auth: WorkAuthReading) -> list[str]:
 
 
 def _verify_on_call(
-    role: _RoleData, evidence: list[Evidence], m: _Material, auth: WorkAuthReading, exp: Experience
-) -> list[str]:
+    role: _RoleData, evidence: list[Evidence], m: _Material, answers: CheckedAnswers,
+    fit: bool | None, exp: Experience,
+) -> list[str]:  # fmt: skip
     hide = role.client_name or ""
     lines = [
         f"Confirm: {scrub_client_name(r.label, hide)}"
         for r in role.reqs
         if r.kind == "must" and _is_unknown(evidence, r.id)
     ]
-    lines += _common_lines(m, auth)
+    lines += _common_lines(m, answers)
+    loc = answers.location
+    if fit is None and loc and loc.relocation in ("places", "anywhere"):
+        lines.append(
+            f"Location: open to relocating (turn {loc.turn_n}), confirm for this role"
+        )
     if exp.left_out:
         lines.append(
             f"{exp.left_out} job(s) on the resume have unclear dates: confirm total experience"
@@ -565,13 +599,11 @@ def _is_unknown(evidence: list[Evidence], req_id: uuid.UUID) -> bool:
 # ---- one role --------------------------------------------------------------------------------
 
 
-async def _score_role(
-    role: _RoleData, m: _Material, material: str, auth: WorkAuthReading, llm: LLMClient,
-    interview_id: uuid.UUID, today: date,
-) -> _RoleResult:  # fmt: skip
-    exp = experience(m.profile, role.card.relevant_experience_keywords, today)
-    pay = pay_fit(stated_pay(m.state.facts, m.turns), role.pay_min, role.pay_max)
-    loc = location_fit(_stated_location(m), role.card.location, role.card.work_model)
+async def _judge_role(
+    role: _RoleData, m: _Material, material: str, llm: LLMClient, interview_id: uuid.UUID,
+    today: date,
+) -> dict[uuid.UUID, Claim] | None:  # fmt: skip
+    """The first reading: claims whose quotes hold up, by requirement. None if the call failed."""
     try:
         scoring = await llm.parse(
             purpose="scoring",
@@ -583,14 +615,58 @@ async def _score_role(
         )
     except LLMError as err:  # includes refusals
         log.warning("scoring failed for role %s: %s", role.id, err)
-        evidence = [Evidence(requirement_id=r.id, verdict="unknown") for r in role.reqs]
-        lines = list(dict.fromkeys([FAILED_NOTE, *_common_lines(m, auth)]))
+        return None
+    return _claims(role, scoring, m)
+
+
+async def _read_candidate(
+    m: _Material, llm: LLMClient, interview_id: uuid.UUID
+) -> CheckedAnswers:
+    """Work authorization, pay and location. If the call fails they are unknown, an earlier flag
+    stays, and the recruiter is asked to look."""
+    try:
+        answers = await read_answers(llm, m.turns, interview_id)
+    except LLMError as err:  # includes refusals
+        log.warning("reading the answers of %s failed: %s", interview_id, err)
+        return CheckedAnswers(WorkAuth(verify=[ANSWERS_NOTE]), StatedPay(), None)
+    declined = "work_authorization" in m.state.declined_topics
+    return check_answers(answers, m.turns, declined_auth=declined)
+
+
+async def _agreed_claims(
+    judged: list[dict[uuid.UUID, Claim] | None], llm: LLMClient, interview_id: uuid.UUID,
+    sem: asyncio.Semaphore,
+) -> list[dict[uuid.UUID, Claim] | None]:  # fmt: skip
+    """Per role, the claims the second reading agrees with. None for a role whose own call failed,
+    or with a claim whose check failed: no claim is credited unchecked."""
+    flat = [c for claims in judged for c in (claims or {}).values()]
+    readings = iter(await second_reading(llm, flat, interview_id, sem))
+    out: list[dict[uuid.UUID, Claim] | None] = []
+    for claims in judged:
+        read = {rid: next(readings) for rid in claims or {}}
+        if claims is None or None in read.values():
+            out.append(None)
+        else:
+            out.append({rid: c for rid, c in claims.items() if read[rid]})
+    return out
+
+
+def _result(
+    role: _RoleData, agreed: dict[uuid.UUID, Claim] | None, m: _Material, answers: CheckedAnswers,
+    today: date,
+) -> _RoleResult:  # fmt: skip
+    """The match of one role. `agreed` is None when a model call it needs failed."""
+    pay = pay_fit(answers.pay.range, role.pay_min, role.pay_max)
+    loc = location_fit(_location(m, answers.location), role.card.location, role.card.work_model)
+    evidence = _evidence(role, agreed or {})
+    if agreed is None:
+        lines = list(dict.fromkeys([FAILED_NOTE, *_common_lines(m, answers)]))
         return _RoleResult(role, evidence, FAILED_SUMMARY, True, 0, 0, lines, pay, loc)
-    evidence = _evidence(role, scoring, m)
-    met, contra, nice, _ = _tally(role, evidence)
+    exp = experience(m.profile, role.card.relevant_experience_keywords, today)
+    met, contra, nice = _tally(role, evidence)
     return _RoleResult(
         role, evidence, _summary(role, evidence), False, role_score(met, contra, nice), met,
-        _verify_on_call(role, evidence, m, auth, exp), pay, loc,
+        _verify_on_call(role, evidence, m, answers, loc, exp), pay, loc,
     )  # fmt: skip
 
 
@@ -644,7 +720,7 @@ async def _kept_matches(
 
 
 async def _persist(
-    db: AsyncSession, interview_id: uuid.UUID, m: _Material, auth: WorkAuthReading,
+    db: AsyncSession, interview_id: uuid.UUID, m: _Material, auth: WorkAuth,
     ranked: list[_RoleResult], mine: datetime, keep_closed: bool,
 ) -> None:  # fmt: skip
     """Store everything and finish the claim, in one transaction. The claim must still be ours."""
@@ -728,9 +804,10 @@ async def score_interview(
     UPDATE, so two simultaneous calls do not both score; a failed run can be started again; a
     claim still "running" after ten minutes is taken over; a finished one returns what is stored
     unless `force` replaces it (matches of roles closed since are kept and the ranks run 1..n).
-    Everything is read first and no transaction is open during the model calls. A role whose call
-    is refused or fails gets a match with needs_review and score 0; if every role fails nothing is
-    stored, the status is "failed" and ScoringFailedError is raised. Any other error also sets
+    Everything is read first and no transaction is open during the model calls. A role whose call,
+    or the check of its claims, is refused or fails gets a match with needs_review and score 0; if
+    the calls of all roles fail nothing is stored, the status is "failed" and ScoringFailedError is
+    raised. Any other error also sets
     "failed" and is raised. Also sets candidates.work_authorized and work_auth_evidence from the
     candidate's own words when they are clear (never part of the score), clears them when the
     answer was unclear, and the session's transaction is committed.
@@ -742,29 +819,39 @@ async def score_interview(
     try:
         material, roles = await _load(db, interview_id)
         await db.commit()  # no transaction while the model works
-        auth = read_work_auth(material.turns)
         if not roles:
-            await _persist(db, interview_id, material, auth, [], mine, force)
+            answers = await _read_candidate(material, llm, interview_id)
+            await _persist(db, interview_id, material, answers.auth, [], mine, force)
             return await _stored_matches(db, interview_id)
         today = date.today()
         text = _material_text(material, today)
         sem = asyncio.Semaphore(MAX_PARALLEL)
 
-        async def one(role: _RoleData) -> _RoleResult:
+        async def one(role: _RoleData) -> dict[uuid.UUID, Claim] | None:
             async with sem:
-                return await _score_role(role, material, text, auth, llm, interview_id, today)
+                return await _judge_role(role, material, text, llm, interview_id, today)
 
-        results = [await one(roles[0])]  # the first call writes the prompt cache for the rest
-        if roles[1:]:
-            try:
-                async with asyncio.TaskGroup() as group:
-                    tasks = [group.create_task(one(r)) for r in roles[1:]]
-            except ExceptionGroup as group_error:
-                raise group_error.exceptions[0] from None
-            results += [t.result() for t in tasks]
-        if all(r.failed for r in results):
+        async def read() -> CheckedAnswers:
+            async with sem:
+                return await _read_candidate(material, llm, interview_id)
+
+        judged = [await one(roles[0])]  # the first call writes the prompt cache for the rest
+        try:
+            async with asyncio.TaskGroup() as group:
+                reading = group.create_task(read())
+                tasks = [group.create_task(one(r)) for r in roles[1:]]
+        except ExceptionGroup as group_error:
+            raise group_error.exceptions[0] from None
+        judged += [t.result() for t in tasks]
+        if all(claims is None for claims in judged):
             raise ScoringFailedError("every role failed; nothing was stored")
-        await _persist(db, interview_id, material, auth, _rank(results), mine, force)
+        answers = reading.result()
+        agreed = await _agreed_claims(judged, llm, interview_id, sem)
+        results = [
+            _result(role, claims, material, answers, today)
+            for role, claims in zip(roles, agreed, strict=True)
+        ]
+        await _persist(db, interview_id, material, answers.auth, _rank(results), mine, force)
     except ScoringInProgressError:
         raise
     except BaseException:

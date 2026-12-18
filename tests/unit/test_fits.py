@@ -4,35 +4,52 @@ import pytest
 
 from app.candidates.schemas import CandidateProfile, Job
 from app.matching.experience import experience, jobs_as_dicts
-from app.matching.location import location_fit
+from app.matching.location import StatedLocation, location_fit
+
+
+def at(city="", state="", country="", **kw):
+    return StatedLocation(city=city, state=state, country=country, **kw)
+
+
+REMOTE_ONLY = dict(onsite="no", hybrid="no", remote="yes")
 
 
 @pytest.mark.parametrize(
     ("stated", "role_location", "work_model", "fit"),
     [
-        ("Denver, CO", "United States", "remote", True),
-        ("I'm in Denver, remote is best", "United States", "remote, occasional travel", True),
-        ("Denver, CO", "Chicago, IL", "remote", True),
-        ("Denver, CO", "Chicago, IL", "hybrid", None),  # two US cities say nothing about distance
-        ("Chicago, IL", "Chicago, IL", "hybrid", True),
-        ("Denver, CO", "London, UK", "onsite", False),
-        ("London, UK", "United States", "remote", False),
-        ("Toronto, Canada", "London, UK", "onsite", None),  # two places abroad: not compared
-        ("remote", "United States", "remote", None),
+        (at("Denver", "CO"), "United States", "remote", True),
+        (at("Denver"), "United States", "remote, occasional travel", True),
+        (at("Denver", "CO"), "Chicago, IL", "remote", True),
+        (at("Denver", "CO"), "Chicago, IL", "hybrid", None),  # nothing about the distance
+        (at("Chicago", "IL"), "Chicago, IL", "hybrid", True),
+        (at("chicago"), "Chicago, IL", "on-site", True),
+        (at("Denver", "CO"), "London, UK", "onsite", False),
+        (at("London", country="UK"), "United States", "remote", False),
+        (at("London"), "United States", "remote", False),
+        (at("Toronto", country="Canada"), "London, UK", "onsite", None),  # two places abroad
+        (at("London", relocation="places", relocate_to=("New York",)), "New York, NY", "onsite",
+         None),
+        (at(), "United States", "remote", None),
         (None, "United States", "remote", None),
-        ("Denver, CO", "somewhere", "not stated", None),
-        ("Not New York, I'm in Dallas", "New York, NY", "onsite", None),
-        ("I'm in Dallas, not New York", "New York, NY", "onsite", None),
-        ("I live in New Jersey but can relocate to New York", "New York, NY", "onsite", None),
-        ("I'm in New York, NY", "New York, NY", "onsite", True),
-        ("Brooklyn, New York", "New York, NY", "hybrid", True),
-        ("Dallas, TX, willing to move to New York", "New York, NY", "hybrid", None),
-        ("Dallas, remote only", "New York, NY", "onsite", False),
-        ("New York, remote only", "New York, NY", "onsite", False),
-        ("I only want fully remote work, I'm in Dallas", "New York, NY", "hybrid", False),
-        ("Dallas, remote only", "United States", "remote", True),
-        ("Dallas, remote is best but hybrid is fine", "New York, NY", "hybrid", None),
-        ("Not in the US, I'm in Toronto", "United States", "remote", False),
+        (at("Denver", "CO"), "somewhere", "not stated", None),
+        (at("Dallas"), "New York, NY", "onsite", None),
+        (at(state="New Jersey", relocation="places", relocate_to=("New York",)), "New York, NY",
+         "onsite", None),
+        (at(state="NJ"), "United States", "remote", True),
+        (at("New York", "NY"), "New York, NY", "onsite", True),
+        (at("New York City"), "New York, NY", "onsite", True),
+        (at("NYC"), "New York, NY", "onsite", True),
+        (at("Brooklyn", "New York"), "New York, NY", "hybrid", True),
+        (at("Portland", "Maine"), "Portland, OR", "onsite", None),  # the same name elsewhere
+        (at("Portland", "Oregon"), "Portland, OR", "onsite", True),
+        (at("Dallas", **REMOTE_ONLY), "New York, NY", "onsite", False),
+        (at("New York", **REMOTE_ONLY), "New York, NY", "onsite", False),
+        (at("Dallas", **REMOTE_ONLY), "New York, NY", "hybrid", False),
+        (at("Dallas", **REMOTE_ONLY), "United States", "remote", True),
+        (at("Dallas", hybrid="yes", remote="yes"), "New York, NY", "hybrid", None),
+        (at("New York", onsite="no", hybrid="yes"), "New York, NY", "hybrid or onsite", True),
+        (at("New York", remote="no"), "New York, NY", "onsite", True),
+        (at("New York", onsite="yes", remote="no"), "United States", "remote", False),
     ],
 )
 def test_location_fit(stated, role_location, work_model, fit):

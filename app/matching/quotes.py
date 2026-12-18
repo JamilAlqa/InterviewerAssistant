@@ -3,10 +3,11 @@
 No fuzzy matching: the quote must appear as written, apart from case, runs of whitespace, curly
 versus straight quotes, kinds of dash, and punctuation at either end. It must start and end on word
 boundaries, and "..." is not a join: a quote with an ellipsis only matches text that has one.
-A match gives back the exact slice of the source, which is what gets stored.
 
-A quote also has to say something: "Yes, I have." is the interviewer's question answered, not
-evidence (`has_content`). And it must not be clipped out of a negation (`negated_before`).
+What counts is the whole sentence around the match (`sentence_around`), or the line or bullet of a
+resume (`line_around`), as an exact slice of the source, so that "managed people" can never stand
+for "I have never managed people". A very long one is stored shortened (`shorten`). It also has to
+say something: "Yes, I have." is the interviewer's question answered, not evidence (`has_content`).
 """
 
 import re
@@ -25,8 +26,8 @@ BARE_WORDS = frozenset(
     "indeed exactly of course i am do did mhm uh huh mm hmm please thanks thank you".split()
 )
 
-# Words that cannot make a quote evidence: pronouns, auxiliaries, agreement, filler, and verbs so
-# light that "I have used it" says nothing without the question. Apostrophes split words, so
+# Words that say nothing without the question: pronouns, auxiliaries, agreement, filler and light
+# verbs ("I have used it"). Apostrophes split words, so
 # "haven't" is "haven" and "t", "that's" is "that" and "s".
 _STOP = frozenset(
     """
@@ -104,39 +105,78 @@ def is_bare_answer(quote: str) -> bool:
 
 
 def has_content(quote: str, terms: list[str]) -> bool:
-    """True if the quote says something: a word that is not a pronoun, auxiliary, agreement,
-    filler or light verb, and at least three words unless one is a term of the requirement.
+    """False for a purely bare answer: only pronouns, auxiliaries, agreement, filler and light
+    verbs ("Yes, I have done that"). Whether the words show anything is for the model to read.
 
-    `terms` are the requirement's label and keywords.
+    `terms` are the requirement's label and keywords; one of them in the quote is content even when
+    it looks like a light word ("Go").
     """
-    words = re.findall(r"[a-z0-9]+", _core(quote))
-    if not any(w not in _STOP for w in words):
-        return False
-    if len(words) >= 3:
+    core = _core(quote)
+    if any(w not in _STOP for w in re.findall(r"[a-z0-9]+", core)):
         return True
-    wanted = {w for t in terms for w in re.findall(r"[a-z0-9]+", normalize(t)) if w not in _STOP}
-    return any(w in wanted for w in words)
+    return any(find_quote_span(t, core) for t in terms)
 
 
-_CLAUSE_CUT = re.compile(r"[.!?;:\n]|\b(?:but|however|although|though|while|whereas|yet)\b", re.I)
+MAX_QUOTE = 400  # longer stretches are cut, except where that would lose a negation
+_SENTENCE_END = re.compile(r"[.!?]+[\"')\u201d\u2019]*(?=\s)|\n")
+_ABBREVIATION = re.compile(r"\b(?:[a-z]|e\.g|i\.e|u\.s|etc|vs|dr|mrs?|ms|st)\.$", re.I)
+_LINE_END = re.compile(r"\n(?!\s+[^\s\-*\u2022\u00b7\u25cf\u2023])")  # an indented line goes on
+_BULLET = re.compile(r"[\s\-*\u2022\u00b7\u25cf\u2023\u2013\u2014]+")
 _NEGATION = re.compile(
     r"\b(?:not|never|nor|neither|none|nobody|nothing|nowhere|without|cannot|hardly|barely|rarely|"
-    r"seldom|lack|lacks|lacking|unable|nope)\b|n't\b|\bno\b(?!\s*[,.!?;:])",
+    r"seldom|lack\w*|unable|no|nope)\b|n['\u2019]t\b",
     re.I,
 )
 
 
-def negated_before(source_text: str, span: tuple[int, int]) -> bool:
-    """True if a negation comes before the quote in its own clause: the quote was clipped out of
-    "I have never managed people" and would say the opposite.
+def shorten(text: str, outer: tuple[int, int], inner: tuple[int, int]) -> tuple[int, int]:
+    """`outer`, or if it is too long a stretch of whole words around `inner`. A side is never cut
+    past a negation."""
+    start, end = outer
+    if end - start <= MAX_QUOTE:
+        return start, end
+    room = max(MAX_QUOTE - (inner[1] - inner[0]), 0) // 2
+    left, right = max(inner[0] - room, start), min(inner[1] + room, end)
+    negations = list(_NEGATION.finditer(text, start, end))
+    before = [m.start() for m in negations if m.start() < left]
+    after = [m.end() for m in negations if m.end() > right]
+    if before:
+        left = max(before[0] - 40, start)  # with a few words of its own clause
+    if after:
+        right = after[-1]
+    while left > start and not text[left - 1].isspace():
+        left -= 1
+    while right < end and not text[right].isspace():
+        right += 1
+    return left, right
 
-    Clauses end at . ! ? ; : and at "but", "however" and the like. A "no," that answers a question
-    is not a negation of what follows.
-    """
-    prefix = source_text[: span[0]].translate(_QUOTES)
-    cuts = list(_CLAUSE_CUT.finditer(prefix))
-    clause = prefix[cuts[-1].end() :] if cuts else prefix
-    return _NEGATION.search(clause) is not None
+
+def _between(text: str, span: tuple[int, int], cuts: list[int]) -> tuple[int, int]:
+    """From the last cut before the span to the first one after it, without outer white space."""
+    start = max((c for c in cuts if c <= span[0]), default=0)
+    end = min((c for c in cuts if c >= span[1]), default=len(text))
+    while start < span[0] and text[start].isspace():
+        start += 1
+    while end > span[1] and text[end - 1].isspace():
+        end -= 1
+    return start, end
+
+
+def sentence_around(text: str, span: tuple[int, int]) -> tuple[int, int]:
+    """(start, end) of the whole sentence, or sentences, that the span sits in."""
+    cuts = [
+        m.end()
+        for m in _SENTENCE_END.finditer(text)
+        if not _ABBREVIATION.search(text[max(m.end() - 8, 0) : m.end()])
+    ]
+    return _between(text, span, cuts)
+
+
+def line_around(text: str, span: tuple[int, int]) -> tuple[int, int]:
+    """(start, end) of the resume line or bullet that the span sits in, without the bullet mark."""
+    start, end = _between(text, span, [m.end() for m in _LINE_END.finditer(text)])
+    mark = _BULLET.match(text, start, span[0])
+    return (mark.end() if mark else start), end
 
 
 def locate_quote(

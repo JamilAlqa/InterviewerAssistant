@@ -1,6 +1,7 @@
 """Builders for the scoring tests: an interview in the database, and a model answering per role."""
 
 import asyncio
+import json
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -18,8 +19,11 @@ from app.db.models import (
 from app.db.models import Turn as TurnRow
 from app.interview.state import InterviewState
 from app.llm.client import FakeScriptError
+from app.matching.claims import Reading, Readings
+from app.matching.quotes import verify_quote
 from app.matching.scoring import Judgment, RoleScoring
 from app.roles.schemas import Requirement, RoleCard
+from tests.unit.answer_helpers import said
 
 NOW = datetime(2026, 12, 18, 15, 0, tzinfo=UTC)
 RESUME = (
@@ -53,6 +57,9 @@ def profile(**kw) -> CandidateProfile:
         skills=["Python", "Spark"], education=[],
     )  # fmt: skip
     return CandidateProfile(**(base | kw))
+
+
+LABELS: dict[str, str] = {}  # requirement id -> label, so that RoleLLM can agree with a script
 
 
 @dataclass
@@ -148,6 +155,7 @@ async def make_world(
                 db.add(r)
                 await db.flush()
                 reqs[spec.title][label] = r.id
+                LABELS[str(r.id)] = label
     state = InterviewState(
         started_at=NOW, last_active_at=NOW, roles_in_play=list(roles.values())[:1],
         role_ids=list(roles.values()), facts=facts or {}, **(state_extra or {}),
@@ -173,35 +181,77 @@ def judge(made: Made, title: str, label: str, verdict="met", quote="", source="n
 
 
 class RoleLLM:
-    """Answers each scoring call from a dict keyed by the role title found in the request."""
+    """Plays the model for a whole pass.
 
-    def __init__(self, scripts: dict, gate=None):
+    Per-role calls are answered from a dict keyed by the role title found in the request. The
+    "answers" call returns `answers` (nothing was said, unless given). The "check" call returns
+    `check(requirement, words)`; without one it agrees with every scripted verdict. An exception
+    anywhere is raised. `calls` holds the per-role calls, `all_calls` every call.
+    """
+
+    def __init__(self, scripts: dict, gate=None, *, answers=None, check=None):
         self.scripts = scripts
-        self.calls: list[dict] = []
+        self.answers = answers if answers is not None else said()
+        self.check = check or self._agree
+        self.all_calls: list[dict] = []
         self.active = self.peak = 0
         self.finished: list[str] = []
         self.started: list[str] = []
         self.gate = gate
 
+    @property
+    def calls(self) -> list[dict]:
+        return [c for c in self.all_calls if c["purpose"] == "scoring"]
+
+    def purposes(self) -> list[str]:
+        return [c["purpose"] for c in self.all_calls]
+
+    def check_items(self) -> list[dict]:
+        sent = [c["messages"][0]["content"] for c in self.all_calls
+                if c["purpose"] == "scoring_check"]  # fmt: skip
+        return [item for content in sent for item in json.loads(content)]
+
+    def _agree(self, requirement: str, words: str) -> str:
+        for script in self.scripts.values():
+            for j in script.judgments if isinstance(script, RoleScoring) else []:
+                label = LABELS.get(j.requirement_id, "?")
+                if requirement.startswith(f"{label}:") and verify_quote(j.quote, words):
+                    return {"met": "shows_it", "contradicted": "rules_it_out"}[j.verdict]
+        return "neither"
+
+    def _reply(self, purpose: str, messages: list[dict], title: str | None):
+        if purpose == "scoring_answers":
+            return self.answers
+        if purpose == "scoring_check":
+            if isinstance(self.check, Exception):
+                return self.check
+            items = json.loads(messages[0]["content"])
+            return Readings(readings=[
+                Reading(id=i["id"], named="it", reading=self.check(i["requirement"], i["words"]))
+                for i in items
+            ])  # fmt: skip
+        return self.scripts[title]
+
     async def parse(self, *, purpose, system, messages, schema, effort="low", interview_id=None):
-        text = messages[0]["content"]
-        text = text if isinstance(text, str) else "\n".join(b["text"] for b in text)
-        text += "\n"
-        title = next(t for t in self.scripts if f"Title: {t}\n" in text)
-        self.calls.append(dict(purpose=purpose, system=system, messages=messages, schema=schema,
-                               effort=effort, interview_id=interview_id, title=title))  # fmt: skip
+        title = None
+        if purpose == "scoring":
+            text = "\n".join(b["text"] for b in messages[0]["content"]) + "\n"
+            title = next(t for t in self.scripts if f"Title: {t}\n" in text)
+        self.all_calls.append(dict(purpose=purpose, system=system, messages=messages,
+                                   schema=schema, effort=effort, interview_id=interview_id,
+                                   title=title))  # fmt: skip
         self.started.append(f"{purpose}:{title}")
         self.active += 1
         self.peak = max(self.peak, self.active)
         try:
             await asyncio.sleep(0)
-            if self.gate is not None:
+            if self.gate is not None and title is not None:
                 await self.gate(title)
-            out = self.scripts[title]
+            out = self._reply(purpose, messages, title)
             if isinstance(out, Exception):
                 raise out
             if not isinstance(out, schema):
-                raise FakeScriptError(f"{title}: wanted {schema.__name__}")
+                raise FakeScriptError(f"{purpose} {title}: wanted {schema.__name__}")
             return out
         finally:
             self.active -= 1

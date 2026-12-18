@@ -2,10 +2,13 @@ import pytest
 
 from app.matching.quotes import (
     find_quote,
+    find_quote_span,
     has_content,
     is_bare_answer,
+    line_around,
     locate_quote,
-    negated_before,
+    sentence_around,
+    shorten,
     verify_quote,
 )
 
@@ -102,30 +105,66 @@ def test_real_content_is_evidence(quote):
     assert has_content(quote, ["Kafka", "Spark", "dbt", "Terraform"])
 
 
-def test_two_words_without_a_requirement_term_are_not_enough():
-    assert not has_content("Led migrations", ["Kafka"])
-    assert has_content("Led migrations", ["migrations"])
-    assert has_content("Led Kafka migrations", [])  # three words
+def test_light_words_count_when_the_requirement_is_made_of_them():
+    assert not has_content("Yes, I use Go", ["Kafka"])
+    assert has_content("Yes, I use Go", ["Go"])
+
+
+def cut(around, text, quote):
+    a, b = around(text, find_quote_span(quote, text))
+    return text[a:b]
 
 
 @pytest.mark.parametrize(
-    ("source", "quote", "negated"),
+    ("text", "quote", "sentence"),
     [
-        ("I have never managed people.", "managed people", True),
-        ("I've not used Airflow in production.", "used Airflow in production", True),
-        ("I never used Spark and Kafka.", "Kafka", True),
-        ("We didn't ship it without tests.", "ship it", True),
-        ("I have never managed people, but I led projects.", "led projects", False),
-        ("I never managed people. I led projects.", "led projects", False),
-        ("I managed people for years.", "managed people", False),
-        ("No, I haven't used Terraform.", "I haven't used Terraform", False),
-        ("Honestly, I used Kafka daily.", "used Kafka daily", False),
-        ("Not only Kafka but Spark too, I used both.", "used both", False),
+        ("Sure. I have never managed people. I led projects.", "managed people",
+         "I have never managed people."),
+        ("Kubernetes I've never touched, sorry.", "Kubernetes",
+         "Kubernetes I've never touched, sorry."),
+        ("I ran it in the U.S. and Canada. Then I left.", "Canada",
+         "I ran it in the U.S. and Canada."),
+        ("I used tools, e.g. Spark and Kafka! Daily.", "Kafka",
+         "I used tools, e.g. Spark and Kafka!"),
+        ("we used node.js 20.1 there. it was fine", "node.js", "we used node.js 20.1 there."),
+        ("Did I use dbt? Yes, for years.", "dbt", "Did I use dbt?"),
+        ("I used dbt. I used Spark. Done.", "dbt. I used Spark", "I used dbt. I used Spark."),
+        ("no stops at all here", "stops", "no stops at all here"),
+        ("First line\nI built it\nlast", "built", "I built it"),
     ],
 )
-def test_negation_before_the_quote_in_its_clause(source, quote, negated):
-    from app.matching.quotes import find_quote_span
+def test_the_sentence_around_a_quote(text, quote, sentence):
+    assert cut(sentence_around, text, quote) == sentence
 
-    span = find_quote_span(quote, source)
-    assert span is not None
-    assert negated_before(source, span) is negated
+
+@pytest.mark.parametrize(
+    ("text", "quote", "line"),
+    [
+        ("Skills: Python\n- Built Kafka pipelines. Ran them.\nEducation", "Kafka",
+         "Built Kafka pipelines. Ran them."),
+        ("\u2022  Led a team of six  \n", "team", "Led a team of six"),
+        ("- Built pipelines that move\n  four billion rows\n- Other", "pipelines that move four",
+         "Built pipelines that move\n  four billion rows"),
+    ],
+)
+def test_the_line_or_bullet_around_a_resume_quote(text, quote, line):
+    assert cut(line_around, text, quote) == line
+
+
+def test_a_very_long_sentence_is_cut_at_words_but_never_past_a_negation():
+    filler = "and then we moved the jobs over to the new cluster " * 20
+
+    def short(text, quote):
+        span = find_quote_span(quote, text)
+        a, b = shorten(text, sentence_around(text, span), span)
+        return text[a:b]
+
+    plain = f"So {filler}and I ran the Spark jobs {filler}every day"
+    got = short(plain, "I ran the Spark jobs")
+    assert got in plain and "I ran the Spark jobs" in got and len(got) < 500
+    assert plain[plain.index(got) - 1] == " "  # whole words
+    before = f"I have never, {filler}and as I said {filler}managed people"
+    assert short(before, "managed people").startswith("I have never")
+    after = f"Managing people {filler}is something I haven't done {filler}there"
+    got = short(after, "Managing people")
+    assert "haven't" in got

@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import select
 
 from app.candidates.schemas import CandidateProfile, Job
-from app.db.models import LLMCall, MatchEvidence, RoleRequirement
+from app.db.models import Candidate, LLMCall, MatchEvidence, RoleRequirement
 from app.llm.client import build_llm
 from app.matching.quotes import verify_quote
 from app.matching.scoring import score_interview
@@ -133,6 +133,8 @@ async def test_scoring_live(committed_db):
                 print(f"  - {labels[e.requirement_id]}: {e.verdict}"
                       + (f'  "{e.quote}" [{where}]' if e.quote else ""))  # fmt: skip
             print(f"  verify: {m.verify_on_call}")
+        cand = await db.get(Candidate, made.candidate_id, populate_existing=True)
+        print(f"\nwork authorized: {cand.work_authorized}  ({cand.work_auth_evidence!r})")
         usage = list(
             await db.scalars(select(LLMCall).where(LLMCall.interview_id == made.interview_id))
         )
@@ -146,8 +148,11 @@ async def test_scoring_live(committed_db):
               f"{c.duration_ms} ms {c.stop_reason}")  # fmt: skip
     print(f"total cost about ${cost:.4f}")
 
+    assert cand.work_authorized is True
+    assert [c.purpose for c in usage].count("scoring_answers") == 1
+    assert [c.purpose for c in usage].count("scoring_check") == 1
     candidate_turns = {n: t for n, s, t in TURNS if s == "candidate"}
-    for _, (m, ev) in by_title.items():
+    for m, ev in by_title.values():
         assert not m.needs_review
         assert not re.search(r"\b(he|she|his|her|him)\b", m.summary, re.I), m.summary
         for e in ev:

@@ -41,9 +41,11 @@ Evidence
 - A bare "yes", "no", "sure", "yes, I have" or "that's right" is not a quote: it only means
   something next to the question, and the interviewer's question is not evidence. If the candidate
   agreed to a question, quote the part of their answer that says what they did, or answer
-  "unknown". Never take a quote out of a sentence that says the opposite ("I have never managed
-  people", "I've not used Airflow in production"): quote the whole clause, negation included, with
-  the verdict "contradicted" when it rules the requirement out.
+  "unknown".
+- Code keeps the whole sentence around your quote, and a second reader who sees only that sentence
+  and the requirement must come to the same verdict. So choose a sentence that names the subject
+  itself, and read it whole: "managed people" inside "I have never managed people" is
+  "contradicted", not "met".
 - Do not write a summary. Code writes it from your verdicts.
 - For "unknown", leave quote empty, source "none" and turn 0.
 - Never quote or lean on anything about family, children, health, religion, age, ethnicity, gender,
