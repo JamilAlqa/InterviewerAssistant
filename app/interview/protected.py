@@ -2,7 +2,10 @@
 
 Family, age, health, religion, race, origin, gender, orientation, citizenship or visa type, and
 current or past pay. Pure functions over text. The patterns need a personal context, so work
-language such as "family of models" or "race conditions" passes. A word list cannot catch
+language such as "family of models" or "race conditions" passes. Words like gender, age or
+ethnicity alone are work vocabulary for data people ("age buckets", "gender classifier"); they count
+when they describe a person. Contractions are expanded in a private copy before matching ("I'm 45"
+reads as "I am 45"); the text that comes back keeps its own wording. A word list cannot catch
 everything: the prompts ask for the same thing, and this is the net under them.
 """
 
@@ -10,11 +13,14 @@ import re
 
 # Nouns that turn a sensitive word into an industry or a product: "cancer research platform".
 _BIZ = (
-    r"(?!['\u2019]?s?[ -]+(?:\w+[ -]+)?(?:tech|technology|platforms?|start-?ups?|compan(?:y|ies)|"
+    r"(?!(?:[ ,/&]+(?:(?:and|or) )?(?:race|racial|ethnicity|gender|age|sex|religion|nationality))*"
+    r"['\u2019]?s?[ -]+(?:\w+[ -]+)?(?:tech|technology|platforms?|start-?ups?|compan(?:y|ies)|"
     r"apps?|applications?|research|data|datasets?|models?|systems?|software|products?|services?|"
     r"industry|insurance|claims?|providers?|hospitals?|centers?|clinics?|universit(?:y|ies)|"
     r"college|schools?|charit(?:y|ies)|nonprofits?|teams?|users?|customers?|payments?|detection|"
-    r"classif\w+|fields?|columns?|tables?|dashboards?)\b)"
+    r"classif\w+|fields?|columns?|tables?|dashboards?|bias|fairness|disparit(?:y|ies)|audits?|"
+    r"metrics?|pipelines?|features?|attributes?|labels?|breakdowns?|distributions?|diversity|"
+    r"inclusion|analy\w+|reporting|monitoring|testing|mitigation)\b)"
 )
 _CHILD_TECH = (
     r"(?![ -]+(?:process(?:es)?|nodes?|class(?:es)?|jobs?|workflows?|dags?|themes?|elements?|"
@@ -31,6 +37,9 @@ _DEMONYM = (
     r"iranian|iraqi|israeli|palestinian|lebanese|syrian|turkish|arab|russian|ukrainian|polish|"
     r"german|french|italian|spanish|irish|british|canadian|african|european|asian)"
 )
+
+_AGE = r"(?:1[89]|[2-7]\d|thirty|forty|fifty|sixty|seventy)\b"
+_I = r"(?:i am|he is|she is|they are|we are)"  # who a sentence is about, once "I'm" is expanded
 
 _PATTERNS = [
     # family
@@ -56,8 +65,10 @@ _PATTERNS = [
     r"\bfamily (?:reasons?|life|time|commitments?|obligations?|situation|needs|members?|leave|"
     r"plans?|planning|circumstances|care|responsibilit\w+|balance)\b" + _BIZ + r"|^\W*family\W*$",
     # age
-    r"\b(?:is|am|are|turn(?:s|ed|ing)|aged?|age of|about to be) (?:[1-7]\d|thirty|forty|fifty|"
-    r"sixty|seventy)\b(?= years? old|-years?-old|\W*$)",
+    r"\b(?:is|am|are|turn(?:s|ed|ing)|aged?|age of|about to be) " + _AGE + r"(?=[ -]years?[ -]old)",
+    r"\b(?:i am|he is|she is|they are|turn(?:s|ed|ing)|aged?|age of|about to be) " + _AGE
+    + r"(?=\W*$|[,;.!?](?!\d)| (?:and|but|next year|this year|soon|next month)\b)",
+    r"\b(?:i am|he is|she is|they are|we are|candidate is) an? " + _AGE + r"[ -]years?[ -]old\b",
     r"\bage[ds]? (?:of )?[1-7]\d\b|\b(?:my|his|her|their) age\b(?! groups?)",
     r"^\W*\d\d[ -]years?[ -]old\W*$",
     r"\bin (?:my|his|her|their) (?:early |mid[ -]?|late )?(?:twent|thirt|fort|fift|sixt)ies",
@@ -87,22 +98,31 @@ _PATTERNS = [
     r"sikh|atheist|religio(?:n|us)|church|mosque|synagogue|sabbath|ramadan|christianity)\b" + _BIZ,
     r"\b(?:is|am|are)(?: an?)?(?: \w+)? christian\b",
     # race, ethnicity, national origin
-    r"\b(?:my|his|her|their|candidate['\u2019]s) race\b(?! conditions?)|\bracial\b|\bethnic\w*\b",
+    r"\b(?:my|his|her|their|candidate['\u2019]s) race\b(?! conditions?)",
+    r"\b(?:racial|ethnic\w*)\b" + _BIZ,
     r"\b(?:african|asian|native|mexican)[- ]american\b",
     r"\b(?:hispanic|latin[oax]|caucasian)\b" + _BIZ,
     r"\b(?:biracial|mixed[- ]race)\b|\b(?:person|people|woman|man) of colou?r\b",
     r"\b(?:is|am|are|as) (?:an? )?(?:black|white|asian)\b(?=\W*$| (?:man|woman|person|and)\b)",
+    r"\b" + _I + r"(?: an?)? (?:black|white|asian)\b"
+    r"(?![- ](?:box|belt|hat|list|label|paper|board))",
     r"\b(?:black|white|asian) (?:man|woman|candidate|applicant)\b",
     r"\b(?:nationality|national origin|immigrants?|emigrated|immigrated|refugee|asylum)\b" + _BIZ,
     r"\boriginally from\b|\bnative of\b|\bnative (?:\w+ )?speaker\b",
     r"\b(?:my|his|her|their|strong|heavy|foreign|thick|slight) accent\b(?! colou?rs?)",
     r"\b(?:is|am|are|as) (?:an? )?" + _DEMONYM
     + r"\b(?=\W*$| (?:national|citizen|immigrant|origin|descent|background|heritage)\b)",
+    r"\b" + _I + r"(?: an?)? " + _DEMONYM
+    + r"\b(?=\W*$|[,;.!]|[ -](?:and|but|by|with|who|from|born|american)\b)",
     r"\b" + _DEMONYM + r" (?:national|immigrant|origin|descent|heritage)\b",
     # gender, orientation
     r"\b(?:is|am|are|as|being) (?:an? )?(?:only )?(?:\w+ )?(?:woman|man|female|male)\b"
-    r"(?![- ](?:team|led|in))",
-    r"\b(?:transgender|non-?binary|gender|pronouns?)\b" + _BIZ + r"(?![ -]+(?:split|trees?))",
+    r"(?![- ](?:team|led|in[- ]the[- ]middle))",
+    r"\b(?:transgender|non-?binary)\b" + _BIZ,
+    r"\b(?:my|his|her|their|your|candidate['\u2019]s) (?:gender|pronouns?)\b" + _BIZ,
+    r"\bgender (?:identity|expression|dysphoria|transition)\b" + _BIZ,
+    r"\b(?:he|she|they|xe|ze)/(?:him|her|them|hir|zir)\b",
+    r"\bpronouns? (?:are|is) (?:he|she|they|xe|ze)\b",
     r"\b(?:gay|lesbian|bisexual|queer|lgbt\w*|homosexual|heterosexual|same-sex)\b"
     r"|\bsexual orientation\b",
     # citizenship and visa type; needing sponsorship is a fair answer and stays
@@ -141,6 +161,9 @@ _PAY = re.compile(
     rf"currently(?: (?:on|at|makes?|earns?|paid))?|now (?:on|at)|was (?:on|at)) {_ABOUT}{_AMOUNT}"
     rf"{_PAY_END}"
     rf"|\bup from {_ABOUT}{_AMOUNT}{_PAY_END}"
+    rf"|\b(?:my|his|her|their) (?:(?:base|total|annual) )?{_PAY_NOUN}(?: (?:is|was))? {_ABOUT}"
+    rf"{_AMOUNT}{_PAY_END}"
+    rf"|\b{_I} (?:(?:currently|now) )?(?:at|on) {_ABOUT}{_AMOUNT}{_PAY_END}"
     rf"|(?<![\w$,])(?<!for )(?<!want )(?<!wants )(?<!expects )(?<!expect )"
     rf"{_AMOUNT} (?:now|currently|today|at present|right now)\b",
     re.IGNORECASE,
@@ -160,7 +183,32 @@ _STANDS_ALONE = re.compile(
 )
 
 
+_CONTRACTED = re.compile(r"\b(i|you|he|she|they|we|who)['\u2019](m|ve|re|s)\b", re.IGNORECASE)
+_HAS = re.compile(r"\s+(?:got|had|been|gotten)\b", re.IGNORECASE)  # "she's got" is "she has got"
+
+
+def _expand(text: str) -> str:
+    """A copy with "I'm", "she's" and friends written out, for matching only."""
+    if "'" not in text and "\u2019" not in text:
+        return text
+
+    def full(m: re.Match) -> str:
+        end = m.group(2).lower()
+        if end == "s" and _HAS.match(text, m.end()):
+            return f"{m.group(1)} has"
+        return f"{m.group(1)} {({'m': 'am', 've': 'have', 're': 'are', 's': 'is'})[end]}"
+
+    return _CONTRACTED.sub(full, text)
+
+_BARE_CATEGORY = re.compile(
+    r"(?:(?:race|ethnicity|gender|age|sex|religion|disability|nationality|origin|orientation|pay|"
+    r"salary|family|health)(?:[ ,/&]+(?:(?:and|or) )?|\Z))+",
+    re.IGNORECASE,
+)
+
+
 def mentions_protected(text: str) -> bool:
+    text = _expand(text)
     return bool(_TOPICS.search(text) or _PAY.search(text))
 
 
@@ -177,16 +225,23 @@ def _keep(parts: list[str], clean) -> str:
 def _clean_clause(clause: str) -> str:
     if not mentions_protected(clause):
         return clause
+    parts = _WEAK.split(clause)  # [text, separator, text, ...]
+    texts = parts[::2]
+    keep = []
     dropped = False
-
-    def part(text: str) -> str:
-        nonlocal dropped
-        if mentions_protected(text) or (dropped and not _STANDS_ALONE.match(text)):
-            dropped = True
-            return ""
-        return text
-
-    return _keep(_WEAK.split(clause), part)
+    for text in texts:
+        drop = mentions_protected(text) or (dropped and not _STANDS_ALONE.match(text))
+        dropped = dropped or drop
+        keep.append(not drop)
+    # A bare category word left in front of a removed part ("age" of "age and my wife") is no fact.
+    for i in reversed(range(len(keep) - 1)):
+        if keep[i] and not keep[i + 1] and _BARE_CATEGORY.fullmatch(texts[i].strip()):
+            keep[i] = False
+    out = ""
+    for i, text in enumerate(texts):
+        if keep[i]:
+            out += (parts[2 * i - 1] if out else "") + text
+    return out
 
 
 def remove_protected(text: str) -> str:

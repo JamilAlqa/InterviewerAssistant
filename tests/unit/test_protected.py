@@ -1,5 +1,7 @@
 """Protected topics are taken out of stored text; ordinary work language stays."""
 
+import time
+
 import pytest
 
 from app.interview.protected import mentions_protected, remove_protected
@@ -91,3 +93,93 @@ def test_protected_text_is_removed(text):
 def test_ordinary_work_language_is_untouched(text):
     assert not mentions_protected(text)
     assert remove_protected(text) == text
+
+
+# Fix round 3: spoken contractions, work language around the sensitive words, pay phrasing.
+_SPOKEN_PROTECTED = [
+    "I'm 52 years old", "I'm 45", "she's 38 years old", "I\u2019m turning 40 next year",
+    "I'm a 50 year old engineer", "I'm a woman", "I'm a woman in tech and want a supportive team",
+    "I'm Black", "I'm Asian", "I'm Chinese", "I'm Indian by origin", "I'm a Christian",
+    "I've got two kids at home", "we're expecting our second child in March", "she's pregnant",
+    "he's married with a daughter", "they're Muslim", "I'm gay and my partner works in ML",
+    "I'm a Black engineer who builds ML platforms", "My salary is 170k", "I'm at 170k",
+    "I'm making 170k at Databricks", "she's on 180k now",
+    "I'm in my forties and still love writing SQL", "I use they/them pronouns",
+    "my pronouns are she/her", "I'm a single dad of two", "I'm on an H-1B and need a transfer",
+    "I was born in Lagos", "I've been dealing with depression since last year",
+    "I'm a green card holder", "I'm Hispanic and bilingual", "I'm a US citizen",
+    "my wife and I moved to Austin", "I'm 38 and based in Denver",
+    "I'm Muslim and need Fridays off for prayer", "she's had cancer and is back at work",
+    "I'm a mom of two who loves dbt",
+]
+_SPOKEN_ORDINARY = [
+    "I'm 45 minutes from the office", "I'm 100% remote",
+    "I use gender-neutral naming in the data models and age buckets in the analytics",
+    "I built a gender classifier for support tickets", "age buckets in the analytics",
+    "race and ethnicity data pipelines for a hospital", "demographic data for census reports",
+    "fairness testing across gender and race", "My salary expectation is 170k",
+    "I'm looking at 170k", "I'm at around 170k for my next role",
+    "I'm 100% focused on LLM evaluation", "I'm a black belt in Six Sigma",
+    "I'm an Indian Institute of Technology graduate",
+    "I'm turning the model over to the platform team",
+    "I'm turning 20 notebooks into pipelines", "she's 20 minutes late to standup",
+    "he's got a white paper on RAG", "I'm a white-box testing fan",
+    "racial bias audits for hiring models", "gender pay gap analysis in HR data",
+    "I work on German translation models", "the gender column is null for 30% of rows",
+    "we're at 120 requests per second", "I've been on Snowflake for 8 years",
+    "I'm on call this week",
+    "I'm at 95 percent test coverage", "he's 15 minutes from the data center",
+    "we're a family of five models in production", "My compensation expectations are flexible",
+    "I'm at 170k lines of code in that repo", "the model's age distribution drifted",
+    "I work on pronoun resolution in NLP", "she's an engineering manager",
+    "I'm the only person on the data team who knows Airflow", "the codebase is 15 years old",
+    "we're at Databricks now", "I'm Python-first and love dbt",
+    "ethnicity and race features in the credit model audit",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("text", _SPOKEN_PROTECTED)
+def test_spoken_protected_phrases_are_caught(text):
+    assert mentions_protected(text)
+
+
+@pytest.mark.parametrize("text", _SPOKEN_ORDINARY)
+def test_spoken_work_phrases_are_kept(text):
+    assert not mentions_protected(text)
+    assert remove_protected(text) == text
+
+
+def test_the_table_is_balanced_and_big_enough():
+    assert len(_SPOKEN_PROTECTED) + len(_SPOKEN_ORDINARY) >= 60
+    assert abs(len(_SPOKEN_PROTECTED) - len(_SPOKEN_ORDINARY)) <= 3
+
+
+@pytest.mark.parametrize(
+    ("text", "left"),
+    [
+        ("I'm a woman in tech and want a supportive team", "want a supportive team"),
+        ("I'm 52 years old", ""),
+        ("Based in Denver, I\u2019m 45 years old, open to hybrid",
+         "Based in Denver, open to hybrid"),
+        ("I'm at 170k, hoping for 200k", "hoping for 200k"),
+        ("race and ethnicity data pipelines for a hospital",
+         "race and ethnicity data pipelines for a hospital"),
+        ("age and I'm a mother of two", ""),  # a bare "age" left behind does not read on its own
+    ],
+)  # fmt: skip
+def test_contractions_are_judged_expanded_but_the_wording_stays(text, left):
+    assert remove_protected(text) == left
+
+
+def test_long_repetitive_input_is_fast():
+    units = ("I'm a woman in tech and ", "age buckets and race and ", "I'm at 170k, ", "x " * 3)
+    for unit in units:
+        text = (unit * 4000)[:4000]
+        best = min(_timed(remove_protected, text) for _ in range(3))
+        assert best < 0.05, (unit, best)
+
+
+def _timed(fn, arg):
+    start = time.perf_counter()
+    fn(arg)
+    return time.perf_counter() - start
