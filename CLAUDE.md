@@ -23,7 +23,7 @@ Candidate-first hiring platform: a candidate uploads a resume and does a voice s
 
 ## Commands
 
-- `uv sync` install dependencies (Python 3.13, pinned in `.python-version`)
+- `uv sync` install dependencies (Python 3.13, pinned in `.python-version`). If it cannot write to `~/.local`, set `UV_PYTHON_INSTALL_DIR="$HOME/Library/Application Support/uv/python"`
 - `uv run pytest` run tests (live tests are skipped). Needs the Postgres `db` service running (`docker compose up -d db`); tests use the `interviewer_test` database, created and migrated automatically
 - `uv run ruff check .` lint
 - `docker compose up -d --build` run Postgres (pgvector) and the app; health check at `http://127.0.0.1:8000/healthz`

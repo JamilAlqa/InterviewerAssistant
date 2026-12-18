@@ -17,6 +17,10 @@ services:
 
   app:
     build: .
+    # Optional: put ANTHROPIC_API_KEY (and AWS settings) in .env. Never commit it.
+    env_file:
+      - path: .env
+        required: false
     environment:
       DATABASE_URL: postgresql+asyncpg://interviewer:interviewer@db:5432/interviewer
     ports:

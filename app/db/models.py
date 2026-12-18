@@ -332,12 +332,16 @@ class LLMCall(Base):
     __tablename__ = "llm_calls"
 
     id: Mapped[uuid.UUID] = _pk()
-    interview_id: Mapped[uuid.UUID | None] = _fk("interviews.id", nullable=True)
+    # Usage outlives the interview it was spent on.
+    interview_id: Mapped[uuid.UUID | None] = _fk(
+        "interviews.id", nullable=True, ondelete="SET NULL"
+    )
     purpose: Mapped[str] = mapped_column(Text)
     model: Mapped[str] = mapped_column(Text)
     input_tokens: Mapped[int] = mapped_column(Integer, server_default="0")
     output_tokens: Mapped[int] = mapped_column(Integer, server_default="0")
     cache_read_tokens: Mapped[int] = mapped_column(Integer, server_default="0")
+    cache_creation_tokens: Mapped[int] = mapped_column(Integer, server_default="0")
     duration_ms: Mapped[int] = mapped_column(Integer, server_default="0")
     stop_reason: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _created()

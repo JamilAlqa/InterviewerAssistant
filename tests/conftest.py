@@ -11,6 +11,15 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.config import get_settings
 
+
+@pytest.fixture(autouse=True)
+def _fresh_settings():
+    """get_settings() is cached; give each test a fresh read of the environment."""
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
 DB_HELP = (
     "Cannot reach the test database at {url}. Start Postgres with `docker compose up -d db` "
     "and run the tests again. ({err})"
