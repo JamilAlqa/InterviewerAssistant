@@ -102,12 +102,23 @@ def drop_client_keywords(keywords: list[str], client_name: str | None) -> list[s
 
     Dropped, not replaced: "the client claims" helps nobody recognize a skill. A word of five
     letters or more counts anywhere in the keyword ("halcyonmutual.com"), a shorter one only as a
-    word of its own ("arc", not "search"). Losing a keyword costs little, naming the client a lot.
+    word of its own ("arc", not "search"). A short first word or initials also count together with
+    the word after them ("jpmorgan" for J.P. Morgan Chase). Losing a keyword costs little, naming
+    the client a lot.
     """
     words = core_words(client_name or "")
     if not words:
         return keywords
-    first = re.escape(words[0])
-    if len(words[0]) < 5:
-        first = rf"(?<![A-Za-z0-9]){first}(?![A-Za-z0-9])"
-    return [k for k in keywords if not re.search(first, k, re.IGNORECASE)]
+    lead = words[:1]
+    if len(words[0]) < 5:  # with any more initials and the word after them
+        rest = [i for i, w in enumerate(words) if i > 0 and w != "and"]
+        n = next((i for i in rest if len(words[i]) > 1), rest[-1] if rest else 0)
+        lead = words[: n + 1]
+
+    def found(part: list[str]) -> str:
+        body = join_words(part, re.escape)
+        long = sum(len(w) for w in part if w != "and") >= 5
+        return body if long else rf"(?<![A-Za-z0-9]){body}(?![A-Za-z0-9])"
+
+    pattern = re.compile(f"{found(words[:1])}|{found(lead)}", re.IGNORECASE)
+    return [k for k in keywords if not pattern.search(k)]

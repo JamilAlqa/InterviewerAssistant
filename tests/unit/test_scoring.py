@@ -139,7 +139,7 @@ async def test_work_auth_flag_from_the_candidates_own_statement(session):
     await run(session, made, llm)
     cand = await session.get(Candidate, made.candidate_id, populate_existing=True)
     assert cand.work_authorized is True
-    assert cand.work_auth_evidence == "Yes, I'm authorized, and no, I wouldn't need sponsorship."
+    assert cand.work_auth_evidence == "Stated in answer 6"
 
 
 async def test_unclear_work_auth_leaves_the_flag_and_asks_on_the_call(session):
@@ -780,26 +780,36 @@ async def test_one_check_for_the_whole_interview_without_questions_or_verdicts(s
     assert "met" not in content.replace("Terraform", "") and "contradicted" not in content
 
 
-async def test_a_failed_check_marks_the_affected_roles_for_review(session):
-    made = await make_world(session, [RoleSpec("Alpha"), RoleSpec("Beta")])
-    llm = RoleLLM(
-        {"Alpha": scoring(judge(made, "Alpha", "Pipelines", "met", PIPES, "resume")),
-         "Beta": scoring()},
-        check=LLMError("down"),
-    )  # fmt: skip
-    beta, alpha = await run(session, made, llm)
-    assert alpha.role_id == made.roles["Alpha"]
-    assert alpha.needs_review and alpha.score == 0 and not beta.needs_review
-    assert {e.verdict for e in (await evidence_of(session, alpha)).values()} == {"unknown"}
-    assert alpha.verify_on_call[0].startswith("Scoring could not be completed")
-
-
-async def test_a_failed_check_of_the_only_role_still_stores_a_match(session):
+async def test_a_failed_check_is_retried_once(session):
     made = await make_world(session)
-    llm = RoleLLM({"Alpha": scoring(judge(made, "Alpha", "Pipelines", "met", PIPES, "resume"))},
-                  check=LLMRefused("no"))  # fmt: skip
+    replies = [LLMRefused("declined"), None]
+
+    class Flaky(RoleLLM):
+        def _reply(self, purpose, messages, title):
+            if purpose == "scoring_check" and (err := replies.pop(0)):
+                return err
+            return super()._reply(purpose, messages, title)
+
+    llm = Flaky({"Alpha": scoring(judge(made, "Alpha", "Pipelines", "met", PIPES, "resume"))})
     (match,) = await run(session, made, llm)
-    assert match.needs_review and match.score == 0
+    assert match.score == 2 and not match.needs_review and replies == []
+
+
+async def test_a_check_that_fails_twice_stores_nothing_and_can_be_run_again(session):
+    made = await make_world(session, [RoleSpec("Alpha"), RoleSpec("Beta")])
+    scripts = {"Alpha": scoring(judge(made, "Alpha", "Pipelines", "met", PIPES, "resume")),
+               "Beta": scoring()}  # fmt: skip
+    llm = RoleLLM(scripts, answers=turns_answers(), check=LLMError("down"))
+    with pytest.raises(ScoringFailedError):
+        await run(session, made, llm)
+    assert llm.purposes().count("scoring_check") == 2
+    assert await session.scalar(select(func.count()).select_from(Match)) == 0
+    assert await session.scalar(select(Interview.scoring_status)) == "failed"
+    cand = await session.get(Candidate, made.candidate_id, populate_existing=True)
+    assert cand.work_authorized is None and cand.work_auth_evidence is None
+    alpha, beta = await run(session, made, RoleLLM(scripts))  # no force needed
+    assert (alpha.score, beta.score) == (2, 0)
+    assert await session.scalar(select(Interview.scoring_status)) == "done"
 
 
 async def test_failed_answers_leave_the_flag_and_ask_the_recruiter(session):

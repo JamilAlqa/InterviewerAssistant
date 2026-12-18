@@ -100,16 +100,18 @@ class ScoringInProgressError(ValueError):
 
 
 class ScoringFailedError(RuntimeError):
-    """Every role failed, so there is nothing to store. The interview can be scored again."""
+    """Every role failed, or the check of the claims did, twice. Nothing is stored, and the
+    interview can be scored again."""
 
 
 # What the model returns. Strict structured output: no free-form keys, no length limits.
+# The quote comes before the verdict, so that the model looks for evidence first.
 class Judgment(BaseModel):
     requirement_id: str
-    verdict: Literal["met", "unknown", "contradicted"]
     quote: str
     source: Literal["resume", "transcript", "none"]
     turn: int
+    verdict: Literal["met", "unknown", "contradicted"]
 
 
 class RoleScoring(BaseModel):
@@ -637,25 +639,24 @@ async def _agreed_claims(
     judged: list[dict[uuid.UUID, Claim] | None], llm: LLMClient, interview_id: uuid.UUID,
     sem: asyncio.Semaphore,
 ) -> list[dict[uuid.UUID, Claim] | None]:  # fmt: skip
-    """Per role, the claims the second reading agrees with. None for a role whose own call failed,
-    or with a claim whose check failed: no claim is credited unchecked."""
+    """Per role, the claims the second reading agrees with; None for a role whose own call failed.
+    No claim is credited unchecked, so without a second reading the whole pass fails."""
     flat = [c for claims in judged for c in (claims or {}).values()]
-    readings = iter(await second_reading(llm, flat, interview_id, sem))
-    out: list[dict[uuid.UUID, Claim] | None] = []
-    for claims in judged:
-        read = {rid: next(readings) for rid in claims or {}}
-        if claims is None or None in read.values():
-            out.append(None)
-        else:
-            out.append({rid: c for rid, c in claims.items() if read[rid]})
-    return out
+    try:
+        agrees = iter(await second_reading(llm, flat, interview_id, sem))
+    except LLMError as err:
+        raise ScoringFailedError("the claims could not be checked; nothing was stored") from err
+    return [
+        None if claims is None else {rid: c for rid, c in claims.items() if next(agrees)}
+        for claims in judged
+    ]
 
 
 def _result(
     role: _RoleData, agreed: dict[uuid.UUID, Claim] | None, m: _Material, answers: CheckedAnswers,
     today: date,
 ) -> _RoleResult:  # fmt: skip
-    """The match of one role. `agreed` is None when a model call it needs failed."""
+    """The match of one role. `agreed` is None when its own model call failed."""
     pay = pay_fit(answers.pay.range, role.pay_min, role.pay_max)
     loc = location_fit(_location(m, answers.location), role.card.location, role.card.work_model)
     evidence = _evidence(role, agreed or {})
@@ -804,13 +805,14 @@ async def score_interview(
     UPDATE, so two simultaneous calls do not both score; a failed run can be started again; a
     claim still "running" after ten minutes is taken over; a finished one returns what is stored
     unless `force` replaces it (matches of roles closed since are kept and the ranks run 1..n).
-    Everything is read first and no transaction is open during the model calls. A role whose call,
-    or the check of its claims, is refused or fails gets a match with needs_review and score 0; if
-    the calls of all roles fail nothing is stored, the status is "failed" and ScoringFailedError is
-    raised. Any other error also sets
-    "failed" and is raised. Also sets candidates.work_authorized and work_auth_evidence from the
-    candidate's own words when they are clear (never part of the score), clears them when the
-    answer was unclear, and the session's transaction is committed.
+    Everything is read first and no transaction is open during the model calls. A role whose call is
+    refused or fails gets a match with needs_review and score 0. If the calls of all roles fail, or
+    the check of the claims fails twice, nothing is stored, the status is "failed" and
+    ScoringFailedError is raised. Any other error also sets "failed" and is raised.
+
+    Also sets candidates.work_authorized and work_auth_evidence when the candidate's own words are
+    clear (never part of the score), and clears them when the answer was unclear. The session's
+    transaction is committed.
     """
     stored, mine = await _claim(db, interview_id, force)
     if stored is not None:

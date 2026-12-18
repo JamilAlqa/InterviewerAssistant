@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from app.llm.client import FakeLLM, LLMRefused
 from app.matching.claims import BATCH, PURPOSE, Claim, Reading, Readings, second_reading
 
@@ -48,19 +50,31 @@ async def test_no_claims_no_call():
     assert await second_reading(llm, [], None) == [] and llm.calls == []
 
 
-async def test_many_claims_go_in_batches_and_one_failed_batch_is_reported_as_none():
-    class ByBatch:
-        calls = 0
+class ByBatch:
+    """Refuses the batch that holds Skill 0 the first `refusals` times."""
 
-        async def parse(self, *, messages, **kw):
-            self.calls += 1
-            items = json.loads(messages[0]["content"])
-            assert [i["id"] for i in items] == list(range(1, len(items) + 1))
-            if items[0]["requirement"].startswith("Skill 0:"):
-                raise LLMRefused("no")
-            return readings(*[(i["id"], "shows_it") for i in items])
+    def __init__(self, refusals):
+        self.refusals, self.calls = refusals, 0
 
-    llm = ByBatch()
-    got = await second_reading(llm, [claim(i) for i in range(BATCH + 3)], None)
-    assert llm.calls == 2
-    assert got == [None] * BATCH + [True] * 3
+    async def parse(self, *, messages, **kw):
+        self.calls += 1
+        items = json.loads(messages[0]["content"])
+        assert [i["id"] for i in items] == list(range(1, len(items) + 1))
+        if items[0]["requirement"].startswith("Skill 0:") and self.refusals:
+            self.refusals -= 1
+            raise LLMRefused("no")
+        return readings(*[(i["id"], "shows_it") for i in items])
+
+
+async def test_many_claims_go_in_batches_and_a_failed_batch_is_retried_once():
+    llm = ByBatch(refusals=1)
+    claims = [claim(i) for i in range(BATCH + 3)]
+    assert await second_reading(llm, claims, None) == [True] * (BATCH + 3)
+    assert llm.calls == 3
+
+
+async def test_a_batch_that_fails_twice_raises():
+    llm = ByBatch(refusals=2)
+    with pytest.raises(LLMRefused):
+        await second_reading(llm, [claim(i) for i in range(BATCH + 3)], None)
+    assert llm.calls == 3

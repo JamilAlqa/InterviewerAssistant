@@ -4,7 +4,6 @@ from app.matching.quotes import (
     find_quote,
     find_quote_span,
     has_content,
-    is_bare_answer,
     line_around,
     locate_quote,
     sentence_around,
@@ -56,18 +55,6 @@ def test_locate_quote_finds_candidate_turn_only():
     assert locate_quote("Terraform", turns, wanted_turn=99) == (2, "Terraform")  # else the first
 
 
-@pytest.mark.parametrize(
-    "text", ["Yes", "no.", "Sure!", "yeah, sure", "Of course", "Okay", "I did"]
-)
-def test_bare_answers(text):
-    assert is_bare_answer(text)
-
-
-@pytest.mark.parametrize("text", ["Yes, I used Kafka", "Kafka", "I did Kafka", "no sponsorship"])
-def test_not_bare(text):
-    assert not is_bare_answer(text)
-
-
 def test_find_quote_returns_the_exact_slice_of_the_source():
     assert find_quote("i BUILT   the kafka\npipelines.", SOURCE) == "I built the Kafka pipelines"
     assert find_quote("we didn't use flink", SOURCE) == "We didn\u2019t use Flink"
@@ -84,7 +71,8 @@ def test_find_quote_returns_the_exact_slice_of_the_source():
         "Yes, I have.", "Yes, I have done that.", "Yep, for sure", "That's right", "No, I haven't.",
         "Yes I did", "I do", "Of course I have", "Absolutely, I've done it", "Sure, that's correct",
         "Yeah, exactly", "I have, yes", "I did that", "Uh, yes, definitely", "That is true",
-        "No, not really", "I have done it before", "Yes, we did", "Yes, it was", "Right, I know",
+        "No, not really", "No, I havent.", "I dont", "No we didnt",
+        "I have done it before", "Yes, we did", "Yes, it was", "Right, I know",
     ],
 )
 def test_no_content_is_not_evidence(quote):
@@ -168,3 +156,12 @@ def test_a_very_long_sentence_is_cut_at_words_but_never_past_a_negation():
     after = f"Managing people {filler}is something I haven't done {filler}there"
     got = short(after, "Managing people")
     assert "haven't" in got
+
+
+@pytest.mark.parametrize("no", ["dont", "havent", "didnt", "wasnt", "cant", "wont", "Havent"])
+def test_a_negation_without_its_apostrophe_survives_shortening_too(no):
+    filler = "and then we moved the jobs over to the new cluster " * 20
+    for text in (f"I {no} say {filler}managed people", f"managed people {filler}that I {no} do"):
+        span = find_quote_span("managed people", text)
+        a, b = shorten(text, (0, len(text)), span)
+        assert no in text[a:b]

@@ -85,6 +85,10 @@ def test_authorized_with_sponsorship_open_asks_about_sponsorship():
         "Work authorization: the answer in turn 2 was unclear, "
         "confirm authorization and sponsorship"
     ]
+    assert auth("Yes and no.", "unclear", "unclear").verify == [
+        "Work authorization: the answer in turn 2 was unclear, "
+        "confirm authorization and sponsorship"
+    ]
 
 
 def test_a_quote_that_is_not_in_a_candidate_turn_sets_no_flag():
@@ -109,13 +113,12 @@ def test_a_wrong_turn_number_is_repaired_only_when_one_turn_has_the_quote():
     assert check_answers(unsure, turns, declined_auth=False).auth.authorized is None
 
 
-def test_evidence_is_the_whole_sentence_about_sponsorship():
+def test_evidence_points_to_the_answer_and_never_repeats_the_words():
     text = "Good question. Yes, I'm authorized, and no, I wouldn't need sponsorship. Next?"
     answers = said(authorized=("I'm authorized", 2, "yes"),
                    sponsorship=("I wouldn't need sponsorship", 2, "no"))  # fmt: skip
     r = check_answers(answers, talk(text), declined_auth=False).auth
-    assert r.evidence == "Yes, I'm authorized, and no, I wouldn't need sponsorship."
-    assert r.turn_n == 2
+    assert r.evidence == "Stated in answer 2" and r.turn_n == 2
 
 
 @pytest.mark.parametrize(
@@ -131,6 +134,10 @@ def test_evidence_is_the_whole_sentence_about_sponsorship():
         ("I'm on a TN.", False),
         ("My visa runs out and you would have to sponsor me.", False),
         ("My wife is here too, and I don't need sponsorship.", True),
+        ("I'm here on H one B and I'd need a transfer.", False),  # as speech to text writes it
+        ("I'm on O P T until June.", False),
+        ("I have an e a d card, no sponsorship.", True),
+        ("I'm good to work here, no sponsorship.", True),
         ("No.", True),  # means nothing without the question: point to the turn
     ],
 )

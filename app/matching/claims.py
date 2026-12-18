@@ -57,11 +57,13 @@ _AGREES = {"met": "shows_it", "contradicted": "rules_it_out"}
 async def _read_batch(
     llm: LLMClient, pairs: list[tuple[str, str]], interview_id: uuid.UUID | None,
     gate: AbstractAsyncContextManager,
-) -> list[str | None]:  # fmt: skip
+) -> list[str]:  # fmt: skip
+    """The reading of each pair. A failed call is tried once more; the second failure is raised."""
     items = [{"id": n, "requirement": r, "words": w} for n, (r, w) in enumerate(pairs, start=1)]
-    try:
+
+    async def call() -> Readings:
         async with gate:
-            out = await llm.parse(
+            return await llm.parse(
                 purpose=PURPOSE,
                 system=SYSTEM,
                 messages=[{"role": "user", "content": json.dumps(items, ensure_ascii=False)}],
@@ -69,9 +71,12 @@ async def _read_batch(
                 effort=EFFORT,
                 interview_id=interview_id,
             )
+
+    try:
+        out = await call()
     except LLMError as err:  # includes refusals
-        log.warning("the second reading of %d claims failed: %s", len(pairs), err)
-        return [None] * len(pairs)
+        log.warning("the second reading of %d claims failed, trying again: %s", len(pairs), err)
+        out = await call()
     said: dict[int, set[str]] = {}
     for r in out.readings:
         said.setdefault(r.id, set()).add(r.reading if r.named.strip() else "neither")
@@ -83,23 +88,24 @@ async def _read_batch(
 async def read_words(
     llm: LLMClient, pairs: list[tuple[str, str]], interview_id: uuid.UUID | None = None,
     gate: AbstractAsyncContextManager | None = None,
-) -> list[str | None]:  # fmt: skip
-    """What the words of each (requirement, words) pair say about the requirement, or None where
-    the call failed. `gate` limits how many calls run at once."""
+) -> list[str]:  # fmt: skip
+    """What the words of each (requirement, words) pair say about the requirement. `gate` limits how
+    many calls run at once. Raises LLMError if a call fails twice."""
     batches = [pairs[i : i + BATCH] for i in range(0, len(pairs), BATCH)]
     got = await asyncio.gather(
-        *(_read_batch(llm, b, interview_id, gate or nullcontext()) for b in batches)
+        *(_read_batch(llm, b, interview_id, gate or nullcontext()) for b in batches),
+        return_exceptions=True,  # so that no call is left running when another one fails
     )
+    for batch in got:
+        if isinstance(batch, BaseException):
+            raise batch
     return [reading for batch in got for reading in batch]
 
 
 async def second_reading(
     llm: LLMClient, claims: list[Claim], interview_id: uuid.UUID | None,
     gate: AbstractAsyncContextManager | None = None,
-) -> list[bool | None]:  # fmt: skip
-    """For each claim: True if the second reading agrees, False if not, None if its call failed."""
+) -> list[bool]:  # fmt: skip
+    """For each claim, whether the second reading agrees. Raises LLMError if a call fails twice."""
     readings = await read_words(llm, [(c.requirement, c.words) for c in claims], interview_id, gate)
-    return [
-        None if r is None else r == _AGREES[c.verdict]
-        for r, c in zip(readings, claims, strict=True)
-    ]
+    return [r == _AGREES[c.verdict] for r, c in zip(readings, claims, strict=True)]

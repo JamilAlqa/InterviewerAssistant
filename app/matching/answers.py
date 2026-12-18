@@ -7,7 +7,6 @@ flag needs both halves of the answer. What does not hold up is unknown, with a l
 recruiter which answer to look at. None of this is ever part of a score.
 """
 
-import re
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,11 +14,11 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from app.interview.protected import mentions_protected, remove_protected
+from app.interview.protected import remove_protected
 from app.llm.client import LLMClient
 from app.matching.location import StatedLocation, YesNo
 from app.matching.pay import MAX_PAY, MIN_PAY, PayRange, supported_amounts
-from app.matching.quotes import find_quote_span, has_content, sentence_around
+from app.matching.quotes import find_quote_span, sentence_around
 
 PURPOSE = "scoring_answers"
 EFFORT = "medium"
@@ -102,7 +101,7 @@ _NOTHING = Answers(
 @dataclass
 class WorkAuth:
     authorized: bool | None = None  # True: can work without sponsorship, now and later
-    evidence: str | None = None  # the sentence, or "Stated in answer N"
+    evidence: str | None = None  # "Stated in answer N", never the words
     turn_n: int | None = None
     reached: bool = False  # the topic came up; if False, an earlier flag stays
     verify: list[str] = field(default_factory=list)
@@ -164,21 +163,10 @@ def _find(quote: str, turn: int, turns: Turns) -> _Found | None:
     return _Found(n, text[span[0] : span[1]], text[a:b])
 
 
-# Citizenship and visa types are never stored, whatever way they are put.
-_STATUS = re.compile(
-    r"citizen|green\s?card|\bvisas?\b|\b(?:h-?1-?b1?|h-?4|f-?1|j-?1|l-?[12][ab]?|o-?1|e-?[23]|tn|"
-    r"opt|cpt|ead|daca|gc)\b|permanent(?:ly)? resident|permanent residen|naturali[sz]ed|\bborn\b|"
-    r"refugee|asylum|immigra",
-    re.I,
-)
-
-
 def _evidence(found: _Found) -> str:
-    """The sentence, unless it names a status or means nothing without the question."""
-    text = found.sentence
-    if _STATUS.search(text) or mentions_protected(text) or not has_content(text, []):
-        return f"Stated in answer {found.turn_n}"
-    return text
+    """Where the answer is, never its words: people name citizenship or a visa in it, and speech to
+    text spells those in too many ways ("H one B", "O P T") to find and remove them."""
+    return f"Stated in answer {found.turn_n}"
 
 
 def _check_auth(answers: Answers, turns: Turns, declined: bool) -> WorkAuth:

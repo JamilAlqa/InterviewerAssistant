@@ -43,7 +43,8 @@ Work authorization (the candidate's own, in the US)
   to "Would you need sponsorship?" is needs_sponsorship no.
 - "Yes" or "No" alone, after a question that asked two things at once, does not say which one is
   meant: "Yes" gives authorized yes and needs_sponsorship unclear, "No" gives unclear for both.
-  "Yes to the first, no to the second" and "Yes I am, and no I won't" answer both.
+  "Yes to the first, no to the second" and "Yes I am, and no I won't" answer both. "Yes and no",
+  with nothing that says which is which, is how people say that it is complicated: unclear for both.
 - "I'm authorized to work in the US" alone says nothing about sponsorship: unclear.
 - Not an answer: the status of someone else (a spouse, a brother, a team), a status they had before
   or are still waiting for (a pending application, an interview next month), residence or citizenship

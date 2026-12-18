@@ -20,12 +20,6 @@ _QUOTES = str.maketrans(
 )  # fmt: skip
 _EDGE = " \t\r\n.,;:!?\"'()[]-"
 
-# Answers that carry no evidence on their own: they only mean something next to the question.
-BARE_WORDS = frozenset(
-    "yes yeah yep yup yea sure no nope nah ok okay correct right absolutely definitely certainly "
-    "indeed exactly of course i am do did mhm uh huh mm hmm please thanks thank you".split()
-)
-
 # Words that say nothing without the question: pronouns, auxiliaries, agreement, filler and light
 # verbs ("I have used it"). Apostrophes split words, so
 # "haven't" is "haven" and "t", "that's" is "that" and "s".
@@ -39,6 +33,8 @@ _STOP = frozenset(
     am is are was were be been being have has had having do does did done doing will would shall
     should can could may might must cannot ve ll re d s m t don didn doesn haven hasn hadn isn
     aren wasn weren won wouldn couldn shouldn
+    dont didnt doesnt havent hasnt hadnt isnt arent wasnt werent wont wouldnt couldnt shouldnt cant
+    aint
     yes yeah yep yup yea sure nope nah ok okay correct right absolutely definitely certainly
     indeed exactly true false course
     uh um er huh mm mhm hmm well like mean know knew see think thought guess believe suppose
@@ -98,12 +94,6 @@ def verify_quote(quote: str, source_text: str) -> bool:
     return find_quote_span(quote, source_text) is not None
 
 
-def is_bare_answer(quote: str) -> bool:
-    """A lone "yes", "no", "sure" and the like. Not evidence of anything."""
-    words = re.findall(r"[\w']+", _core(quote))
-    return not words or all(w in BARE_WORDS for w in words)
-
-
 def has_content(quote: str, terms: list[str]) -> bool:
     """False for a purely bare answer: only pronouns, auxiliaries, agreement, filler and light
     verbs ("Yes, I have done that"). Whether the words show anything is for the model to read.
@@ -124,7 +114,8 @@ _LINE_END = re.compile(r"\n(?!\s+[^\s\-*\u2022\u00b7\u25cf\u2023])")  # an inden
 _BULLET = re.compile(r"[\s\-*\u2022\u00b7\u25cf\u2023\u2013\u2014]+")
 _NEGATION = re.compile(
     r"\b(?:not|never|nor|neither|none|nobody|nothing|nowhere|without|cannot|hardly|barely|rarely|"
-    r"seldom|lack\w*|unable|no|nope)\b|n['\u2019]t\b",
+    r"seldom|lack\w*|unable|no|nope|"
+    r"(?:do|did|does|have|has|had|is|are|was|were|wo|would|could|should|ca|ai)nt)\b|n['\u2019]t\b",
     re.I,
 )
 
