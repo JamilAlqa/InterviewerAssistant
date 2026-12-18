@@ -513,3 +513,13 @@ async def test_save_resume_unknown_candidate(session):
             session, uuid.uuid4(), storage_key="k", filename=None, text="", profile=profile(),
             embedder=FakeEmbedder(),
         )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("text", "scanned"),
+    [(None, True), ("", True), ("   \n ", True), ("x" * 199, True), (" " + "x" * 200 + " ", False)],
+)
+def test_is_scanned_text_shares_the_parsers_threshold(text, scanned):
+    from app.candidates.resume import is_scanned_text
+
+    assert is_scanned_text(text) is scanned

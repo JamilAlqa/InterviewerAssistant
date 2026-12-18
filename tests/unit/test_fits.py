@@ -5,7 +5,6 @@ import pytest
 from app.candidates.schemas import CandidateProfile, Job
 from app.matching.experience import experience, jobs_as_dicts
 from app.matching.location import location_fit
-from app.matching.summary import clean, problems
 
 
 @pytest.mark.parametrize(
@@ -22,6 +21,18 @@ from app.matching.summary import clean, problems
         ("remote", "United States", "remote", None),
         (None, "United States", "remote", None),
         ("Denver, CO", "somewhere", "not stated", None),
+        ("Not New York, I'm in Dallas", "New York, NY", "onsite", None),
+        ("I'm in Dallas, not New York", "New York, NY", "onsite", None),
+        ("I live in New Jersey but can relocate to New York", "New York, NY", "onsite", None),
+        ("I'm in New York, NY", "New York, NY", "onsite", True),
+        ("Brooklyn, New York", "New York, NY", "hybrid", True),
+        ("Dallas, TX, willing to move to New York", "New York, NY", "hybrid", None),
+        ("Dallas, remote only", "New York, NY", "onsite", False),
+        ("New York, remote only", "New York, NY", "onsite", False),
+        ("I only want fully remote work, I'm in Dallas", "New York, NY", "hybrid", False),
+        ("Dallas, remote only", "United States", "remote", True),
+        ("Dallas, remote is best but hybrid is fine", "New York, NY", "hybrid", None),
+        ("Not in the US, I'm in Toronto", "United States", "remote", False),
     ],
 )
 def test_location_fit(stated, role_location, work_model, fit):
@@ -51,17 +62,3 @@ def test_present_for_current_jobs_and_unknown_dates_left_out():
 
 def test_no_keywords_means_no_matching_years():
     assert experience(prof(), [], date(2026, 12, 18)).matching is None
-
-
-def test_summary_problems_ignore_quoted_words():
-    assert problems("The candidate led the work.") == []
-    assert problems('The candidate said "she and I built it".') == []
-    assert any("gendered" in p for p in problems("Her work on Kafka is solid."))
-    assert any("verdict" in p for p in problems("This is a strong candidate."))
-    assert any("verdict" in p for p in problems("We recommend a phone screen."))
-
-
-def test_clean_drops_sentences_it_cannot_edit():
-    text = "The candidate ran Kafka. He led it. We recommend this person. Spark was used."
-    out = clean(text, None)
-    assert out == "The candidate ran Kafka. Spark was used."

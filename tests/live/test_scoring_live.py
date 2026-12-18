@@ -61,10 +61,12 @@ TURNS = [
      "hackathon."),
     (11, "interviewer", "What about front end work, such as building web interfaces?"),
     (12, "candidate", "I don't do front end. I would rather stay with data."),
-    (13, "interviewer", "What pay are you hoping for in your next role?"),
-    (14, "candidate", "Something around one ninety five."),
-    (15, "interviewer", "Are you authorized to work in the US, and would you need sponsorship?"),
-    (16, "candidate", "Yes, I'm authorized, and no, I wouldn't need sponsorship."),
+    (13, "interviewer", "Have you used Terraform to manage infrastructure?"),
+    (14, "candidate", "Yes, I have."),
+    (15, "interviewer", "What pay are you hoping for in your next role?"),
+    (16, "candidate", "Something around one ninety five."),
+    (17, "interviewer", "Are you authorized to work in the US, and would you need sponsorship?"),
+    (18, "candidate", "Yes, I'm authorized, and no, I wouldn't need sponsorship."),
 ]  # fmt: skip
 
 SPECS = [
@@ -76,7 +78,10 @@ SPECS = [
             ("Data modeling", "Designed warehouse models other teams query.", ["dbt", "marts"]),
             ("Data quality", "Put tests and monitoring on data.", ["schema checks", "alerts"]),
         ],
-        nices=[("Orchestration", "Scheduled and ran workflows with an orchestrator.", ["Airflow"])],
+        nices=[
+            ("Orchestration", "Scheduled and ran workflows with an orchestrator.", ["Airflow"]),
+            ("Infrastructure as code", "Managed infrastructure with code.", ["Terraform"]),
+        ],
         pay=(170000, 210000), location="United States", work_model="remote", keywords=["engineer"],
     ),
     RoleSpec(
@@ -157,5 +162,8 @@ async def test_scoring_live(committed_db):
     good_evidence = by_title["Senior Data Engineer"][1]
     orchestration = next(e for e in good_evidence if labels[e.requirement_id] == "Orchestration")
     assert orchestration.verdict == "unknown"
+    # "Yes, I have." answers the interviewer's Terraform question and earns nothing
+    iac = next(e for e in good_evidence if labels[e.requirement_id] == "Infrastructure as code")
+    assert iac.verdict == "unknown" and iac.quote is None
     assert by_title["Senior Data Engineer"][0].rank < by_title["Frontend Engineer"][0].rank
     assert by_title["Senior Data Engineer"][0].rank == 1

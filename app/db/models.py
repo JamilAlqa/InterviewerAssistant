@@ -195,6 +195,7 @@ class Interview(Base):
     mode: Mapped[str] = mapped_column(Text, server_default="text")
     status: Mapped[str] = mapped_column(Text, server_default="in_progress")
     scoring_status: Mapped[str] = mapped_column(Text, server_default="pending")
+    scoring_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     state: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     audio_key: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[datetime] = _created()

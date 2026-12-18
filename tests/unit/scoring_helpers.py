@@ -18,7 +18,7 @@ from app.db.models import (
 from app.db.models import Turn as TurnRow
 from app.interview.state import InterviewState
 from app.llm.client import FakeScriptError
-from app.matching.scoring import Judgment, RoleScoring, SummaryRewrite
+from app.matching.scoring import Judgment, RoleScoring
 from app.roles.schemas import Requirement, RoleCard
 
 NOW = datetime(2026, 12, 18, 15, 0, tzinfo=UTC)
@@ -27,6 +27,8 @@ RESUME = (
     "Senior Data Engineer, Larkspur Health (2021-03 to present)\n"
     "Built Kafka pipelines that move four billion rows a month.\n"
     "Owned the dbt project and the claims marts.\n"
+    "Wrote the data quality checks that run on every load and page the on-call engineer.\n"
+    "Education: BSc Computer Science. Skills: Python, SQL, Kafka, Spark, dbt.\n"
 )
 PAY_Q = "What pay are you hoping for in your next role?"
 AUTH_Q = "Are you authorized to work in the US, and would you need sponsorship?"
@@ -94,6 +96,10 @@ async def make_world(
     *,
     turns=TURNS,
     resume: str | None = RESUME,
+    resume_row: bool = True,
+    resume_created_at: datetime | None = None,
+    scoring_started_at: datetime | None = None,
+    work_flag: tuple[bool, str] | None = None,
     candidate_profile: CandidateProfile | None = None,
     facts: dict[str, str] | None = None,
     status: str = "completed",
@@ -110,8 +116,13 @@ async def make_world(
     cand = Candidate(owner_id=owner.id, name=prof.name, email=prof.email, profile=prof.model_dump())
     db.add(cand)
     await db.flush()
-    if resume is not None or resume is None:
-        db.add(Resume(candidate_id=cand.id, s3_key="k", filename="r.pdf", extracted_text=resume))
+    if work_flag:
+        cand.work_authorized, cand.work_auth_evidence = work_flag
+    if resume_row:
+        row = Resume(candidate_id=cand.id, s3_key="k", filename="r.pdf", extracted_text=resume)
+        if resume_created_at:
+            row.created_at = resume_created_at
+        db.add(row)
     roles, reqs = {}, {}
     for spec in specs:
         card = RoleCard(
@@ -143,7 +154,7 @@ async def make_world(
     )  # fmt: skip
     interview = Interview(
         candidate_id=cand.id, status=status, scoring_status=scoring_status,
-        state=state.model_dump(mode="json"),
+        scoring_started_at=scoring_started_at, state=state.model_dump(mode="json"),
     )  # fmt: skip
     db.add(interview)
     await db.flush()
@@ -164,9 +175,8 @@ def judge(made: Made, title: str, label: str, verdict="met", quote="", source="n
 class RoleLLM:
     """Answers each scoring call from a dict keyed by the role title found in the request."""
 
-    def __init__(self, scripts: dict, rewrites: dict | None = None, gate=None):
+    def __init__(self, scripts: dict, gate=None):
         self.scripts = scripts
-        self.rewrites = {k: list(v) for k, v in (rewrites or {}).items()}
         self.calls: list[dict] = []
         self.active = self.peak = 0
         self.finished: list[str] = []
@@ -177,7 +187,7 @@ class RoleLLM:
         text = messages[0]["content"]
         text = text if isinstance(text, str) else "\n".join(b["text"] for b in text)
         text += "\n"
-        title = next(t for t in self.scripts if f"Title: {t}\n" in text or f"Role: {t}\n" in text)
+        title = next(t for t in self.scripts if f"Title: {t}\n" in text)
         self.calls.append(dict(purpose=purpose, system=system, messages=messages, schema=schema,
                                effort=effort, interview_id=interview_id, title=title))  # fmt: skip
         self.started.append(f"{purpose}:{title}")
@@ -187,12 +197,7 @@ class RoleLLM:
             await asyncio.sleep(0)
             if self.gate is not None:
                 await self.gate(title)
-            if schema is SummaryRewrite:
-                queue = self.rewrites.get(title)
-                default = SummaryRewrite(summary="Quoted evidence is limited.")
-                out = queue.pop(0) if queue else default
-            else:
-                out = self.scripts[title]
+            out = self.scripts[title]
             if isinstance(out, Exception):
                 raise out
             if not isinstance(out, schema):
@@ -203,5 +208,5 @@ class RoleLLM:
             self.finished.append(f"{purpose}:{title}")
 
 
-def scoring(*judgments, summary="The candidate built pipelines in production.") -> RoleScoring:
-    return RoleScoring(judgments=list(judgments), summary=summary)
+def scoring(*judgments) -> RoleScoring:
+    return RoleScoring(judgments=list(judgments))

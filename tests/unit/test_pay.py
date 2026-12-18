@@ -76,3 +76,86 @@ def test_parse_pay_ignores_what_they_earn_now():
 )
 def test_pay_fit(text, lo, hi, fit):
     assert pay_fit(text, lo, hi) == fit
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("one hundred and five", (105000, 105000)),
+        ("a hundred and five thousand", (105000, 105000)),
+        ("two hundred five thousand", (205000, 205000)),
+        ("two oh five", None),
+        ("one eighty", (180000, 180000)),
+        ("one eighty five thousand", (185000, 185000)),
+        ("I'd say somewhere around one sixty", (160000, 160000)),
+        ("probably one seventy or one eighty", (170000, 180000)),
+        ("one seventy to one ninety", (170000, 190000)),
+        ("between one seventy and one ninety", (170000, 190000)),
+        ("anywhere from 170 to 190k", (170000, 190000)),
+        ("$170,000 - $190,000", (170000, 190000)),
+        ("170k-190k", (170000, 190000)),
+        ("170 through 190", (170000, 190000)),
+        ("ideally 185 thousand dollars", (185000, 185000)),
+        ("185,000 dollars a year", (185000, 185000)),
+        ("one fifty five", (155000, 155000)),
+        ("a hundred sixty five k", (165000, 165000)),
+        ("two twenty", (220000, 220000)),
+        ("about two fifty, give or take", (250000, 250000)),
+        ("one ninety-five", (195000, 195000)),
+        ("I'm hoping for around 195k base", (195000, 195000)),
+        ("somewhere in the neighborhood of 175", (175000, 175000)),
+        ("ninety five thousand", (95000, 95000)),
+    ],
+)
+def test_parse_pay_natural_wording(text, expected):
+    assert parse_pay(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "My salary is 150k and I want 180k",  # current and wanted: never 150 to 180
+        "Actually no, make that 200",  # a correction
+        "Sorry, I meant 190",
+        "Not 150, more like 180",  # a rejected figure
+        "I won't go below 180",  # a floor, not a range
+        "No more than 150",
+        "At least 180 plus bonus",
+        "170 base and a 20 percent bonus",
+        "150 plus equity",
+        "180 with stock options",
+        "£80,000",
+        "about 90 thousand pounds",
+        "€95k",
+        "95k euros",
+        "190 to 200 to 210",
+        "one seventy, one eighty, one ninety",
+        "depends, ask me later",
+        "2026",
+        "five thousand",
+        "I'd want 150 if it's remote and 180 if it's onsite",
+        "150 or 200 or 250",
+        "190 and 200",  # an "and" is a range only after "between"
+        "over 150",
+        "up to 200",
+    ],
+)
+def test_parse_pay_unknown(text):
+    assert parse_pay(text) is None
+
+
+def test_pay_answer_is_read_from_our_question_only():
+    from app.matching.pay import stated_pay
+
+    turns = [
+        (1, "interviewer", "What pay are you hoping for in your next role?"),
+        (2, "candidate", "Around one ninety."),
+        (3, "interviewer", "How is your pay split across bonus and base today?"),
+        (4, "candidate", "Not sure, maybe 120."),
+    ]
+    assert stated_pay({}, turns) == "Around one ninety."
+    assert stated_pay({"pay_expectation": "195k"}, turns) == "195k"
+    assert stated_pay({"pay_expectation": "negotiable"}, turns) == "Around one ninety."
+    assert stated_pay({}, turns[2:]) is None
+    other = [(1, "interviewer", "Tell me about your pay at the last job."), (2, "candidate", "170")]
+    assert stated_pay({}, other) is None

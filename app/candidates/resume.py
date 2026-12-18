@@ -27,6 +27,13 @@ MAX_SCANNED_PAGES = 20
 MAX_TEXT_PAGES = 30
 MIN_TEXT_CHARS = 200  # below this, a PDF is treated as scanned
 
+
+
+def is_scanned_text(text: str | None) -> bool:
+    """True if the extracted text is too short to be a real resume (the parser's own rule)."""
+    return len((text or "").strip()) < MIN_TEXT_CHARS
+
+
 _PDF_MAGIC = b"%PDF-"
 _ZIP_MAGIC = b"PK\x03\x04"
 _OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"

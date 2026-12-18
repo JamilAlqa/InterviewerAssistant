@@ -9,17 +9,17 @@ the model. Nothing here changes a score except the verified verdicts.
 
 import asyncio
 import logging
-import re
 import uuid
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel
-from sqlalchemy import delete, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.candidates.resume import is_scanned_text
 from app.candidates.schemas import CandidateProfile
 from app.candidates.service import resume_chunks
 from app.db.models import (
@@ -36,11 +36,15 @@ from app.db.models import Turn as TurnRow
 from app.interview.protected import mentions_protected
 from app.interview.state import EMAIL, FACT_KEYS, InterviewState
 from app.llm.client import LLMClient, LLMError
-from app.matching import summary as summary_rules
 from app.matching.experience import Experience, experience, jobs_as_dicts
 from app.matching.location import location_fit
-from app.matching.pay import parse_pay, pay_fit
-from app.matching.quotes import is_bare_answer, locate_quote, verify_quote
+from app.matching.pay import pay_fit, stated_pay
+from app.matching.quotes import (
+    find_quote_span,
+    has_content,
+    locate_quote,
+    negated_before,
+)
 from app.matching.signals import is_us_location
 from app.matching.work_auth_spoken import WorkAuthReading, read_work_auth
 from app.matching.years import total_years
@@ -51,13 +55,14 @@ log = logging.getLogger(__name__)
 
 MAX_PARALLEL = 4
 EFFORT = "medium"
-FAILED_SUMMARY = (
-    "Scoring could not be completed for this role. Review the resume and transcript directly."
-)
+STALE_CLAIM = timedelta(minutes=10)  # a "running" claim older than this is taken over
+FAILED_SUMMARY = "Scoring failed for this role and needs a manual look."
 FAILED_NOTE = "Scoring could not be completed for this role: review the resume and transcript"
 SCANNED_NOTE = "Resume was scanned: check it against the original"
+NO_RESUME_NOTE = "No resume on file"
+LATE_RESUME_NOTE = "Resume was added after the interview started: check what it adds"
 _PROMPT = (Path(__file__).parent.parent / "llm" / "prompts" / "scoring.md").read_text()
-SYSTEM, REWRITE_SYSTEM = (part.strip() for part in _PROMPT.split("=== SUMMARY REWRITE ==="))
+SYSTEM = _PROMPT.strip()
 
 _TOPIC_LABELS = {
     "current_role": "current role",
@@ -92,11 +97,6 @@ class Judgment(BaseModel):
 
 class RoleScoring(BaseModel):
     judgments: list[Judgment]
-    summary: str
-
-
-class SummaryRewrite(BaseModel):
-    summary: str
 
 
 class Evidence(BaseModel):
@@ -140,6 +140,8 @@ class _Material:
     state: InterviewState
     resume_text: str  # what quotes from the resume are checked against
     scanned: bool
+    has_resume: bool
+    resume_after_interview: bool
     candidate_id: uuid.UUID
     email_known: bool
 
@@ -175,11 +177,15 @@ async def _stored_matches(db: AsyncSession, interview_id: uuid.UUID) -> list[Mat
     return list((await db.scalars(q)).all())
 
 
-async def _claim(db: AsyncSession, interview_id: uuid.UUID, force: bool) -> list[Match] | None:
+async def _claim(
+    db: AsyncSession, interview_id: uuid.UUID, force: bool
+) -> tuple[list[Match] | None, datetime | None]:
     """Take the interview for scoring, or return what was already stored.
 
-    One UPDATE decides who scores: the row only moves to "running" from an allowed status, so two
-    simultaneous calls cannot both get it. Commits.
+    One UPDATE decides who scores: the row only moves to "running" from an allowed status (or from
+    a "running" claim older than ten minutes, whose scorer must have died), so two simultaneous
+    calls cannot both get it. The claim is stamped with the database clock, and that stamp is what
+    the finishing write checks. Commits. Returns (stored matches, None) or (None, the stamp).
     """
     row = (
         await db.execute(
@@ -193,21 +199,31 @@ async def _claim(db: AsyncSession, interview_id: uuid.UUID, force: bool) -> list
         raise InterviewNotCompletedError(f"this interview is {row.status}, not completed")
     if row.scoring_status == "done" and not force:
         await db.rollback()  # end the read; the rows below stay loaded for the caller
-        return await _stored_matches(db, interview_id)
+        return await _stored_matches(db, interview_id), None
     allowed = ("pending", "failed", "done") if force else ("pending", "failed")
+    stale = func.clock_timestamp() - Interview.scoring_started_at > STALE_CLAIM
     claimed = await db.execute(
         update(Interview)
-        .where(Interview.id == interview_id, Interview.scoring_status.in_(allowed))
-        .values(scoring_status="running")
-        .returning(Interview.id)
+        .where(
+            Interview.id == interview_id,
+            or_(
+                Interview.scoring_status.in_(allowed),
+                and_(
+                    Interview.scoring_status == "running",
+                    or_(Interview.scoring_started_at.is_(None), stale),
+                ),
+            ),
+        )
+        .values(scoring_status="running", scoring_started_at=func.clock_timestamp())
+        .returning(Interview.scoring_started_at)
     )
     got = claimed.first()
     await db.commit()
     if got is not None:
-        return None
+        return None, got[0]
     now = await db.scalar(select(Interview.scoring_status).where(Interview.id == interview_id))
     if now == "done" and not force:  # someone finished between our two reads
-        return await _stored_matches(db, interview_id)
+        return await _stored_matches(db, interview_id), None
     raise ScoringInProgressError("this interview is being scored right now")
 
 
@@ -235,7 +251,8 @@ async def _load(db: AsyncSession, interview_id: uuid.UUID) -> tuple[_Material, l
         .limit(1)
     )
     text = (resume.extracted_text or "") if resume else ""
-    scanned = not text.strip()
+    scanned = resume is not None and is_scanned_text(text)
+    late = bool(resume and resume.created_at and resume.created_at > interview.started_at)
     rows = await db.scalars(
         select(TurnRow).where(TurnRow.interview_id == interview_id).order_by(TurnRow.n)
     )
@@ -285,6 +302,8 @@ async def _load(db: AsyncSession, interview_id: uuid.UUID) -> tuple[_Material, l
         state=InterviewState.model_validate(interview.state),
         resume_text=_profile_text(profile) if scanned else text,
         scanned=scanned,
+        has_resume=resume is not None,
+        resume_after_interview=late,
         candidate_id=candidate.id,
         email_known=bool(candidate.email or profile.email),
     )
@@ -353,11 +372,11 @@ def _role_text(role: _RoleData, m: _Material, today: date) -> str:
     lines += ["", "Requirements (return one judgment for each id):"]
     for req in role.reqs:
         kind = "must-have" if req.kind == "must" else "nice-to-have"
-        label = scrub_client_name(req.label, role.client_name or "")
-        desc = scrub_client_name(req.description, role.client_name or "")
-        lines.append(
-            f"- id {req.id} | {kind} | {label}: {desc} | recognize by: {', '.join(req.keywords)}"
-        )
+        hide = role.client_name or ""
+        label = scrub_client_name(req.label, hide)
+        desc = scrub_client_name(req.description, hide)
+        words = ", ".join(scrub_client_name(k, hide) for k in req.keywords)
+        lines.append(f"- id {req.id} | {kind} | {label}: {desc} | recognize by: {words}")
     return "\n".join(lines)
 
 
@@ -376,56 +395,71 @@ def _messages(material: str, role_part: str) -> list[dict]:
 # ---- checking what the model said ------------------------------------------------------------
 
 
-def _check(j: Judgment, m: _Material) -> Evidence | None:
-    """The judgment as evidence if its quote holds up, else None."""
-    quote = j.quote.strip()
-    if j.verdict == "unknown" or not quote:
-        return None
-    if is_bare_answer(quote) or mentions_protected(quote):
-        return None
+def _locate(
+    j: Judgment, quote: str, m: _Material
+) -> tuple[str, str, tuple[int, int], int | None] | None:
+    """(exact words, the text they sit in, their span, turn number) if the quote is really there."""
     if j.source == "resume":
-        return (
-            Evidence(requirement_id=uuid.UUID(j.requirement_id), verdict=j.verdict, quote=quote,
-                     source="resume")
-            if verify_quote(quote, m.resume_text)
-            else None
-        )  # fmt: skip
-    if j.source == "transcript":
-        turn = locate_quote(quote, m.turns, j.turn)
-        if turn is None:
+        span = find_quote_span(quote, m.resume_text)
+        if span is None:
             return None
-        return Evidence(requirement_id=uuid.UUID(j.requirement_id), verdict=j.verdict, quote=quote,
-                        source="transcript", turn_n=turn)  # fmt: skip
+        return m.resume_text[span[0] : span[1]], m.resume_text, span, None
+    if j.source == "transcript":
+        found = locate_quote(quote, m.turns, j.turn)
+        if found is None:
+            return None
+        turn_n, exact = found
+        text = next(t for n, speaker, t in m.turns if n == turn_n and speaker == "candidate")
+        span = find_quote_span(exact, text)
+        return (exact, text, span, turn_n) if span else None
     return None
 
 
-def _evidence(role: _RoleData, scoring: RoleScoring, m: _Material) -> tuple[list[Evidence], bool]:
-    """One piece of evidence per requirement, and whether any claim failed its check.
+def _check(j: Judgment, req: _Req, m: _Material) -> Evidence | None:
+    """The judgment as evidence if its quote holds up, else None.
+
+    The quote must be in the resume or in a candidate turn; must say something (not just "Yes, I
+    have"); must not be a piece cut out of a negation ("managed people" from "never managed
+    people"); and is stored as the exact words of the source, not the model's rendering.
+    """
+    quote = j.quote.strip()
+    if j.verdict == "unknown" or not quote:
+        return None
+    found = _locate(j, quote, m)
+    if found is None:
+        return None
+    exact, text, span, turn_n = found
+    if mentions_protected(exact) or not has_content(exact, [req.label, *req.keywords]):
+        return None
+    if negated_before(text, span):
+        return None
+    return Evidence(
+        requirement_id=req.id, verdict=j.verdict, quote=exact,
+        source="resume" if j.source == "resume" else "transcript", turn_n=turn_n,
+    )  # fmt: skip
+
+
+def _evidence(role: _RoleData, scoring: RoleScoring, m: _Material) -> list[Evidence]:
+    """One piece of evidence per requirement.
 
     Unknown ids are ignored, a second judgment for an id is ignored, a missing requirement is
     unknown.
     """
-    known = {r.id for r in role.reqs}
+    reqs = {r.id: r for r in role.reqs}
     by_req: dict[uuid.UUID, Evidence] = {}
     seen: set[uuid.UUID] = set()
-    downgraded = False
     for j in scoring.judgments:
         try:
             rid = uuid.UUID(j.requirement_id)
         except ValueError:
             continue
-        if rid not in known or rid in seen:
+        if rid not in reqs or rid in seen:
             continue
         seen.add(rid)
-        checked = _check(j, m)
+        checked = _check(j, reqs[rid], m)
         if checked is not None:
             by_req[rid] = checked
-        elif j.verdict != "unknown":
-            downgraded = True
-    result = [
-        by_req.get(r.id) or Evidence(requirement_id=r.id, verdict="unknown") for r in role.reqs
-    ]
-    return result, downgraded
+    return [by_req.get(r.id) or Evidence(requirement_id=r.id, verdict="unknown") for r in role.reqs]
 
 
 def _tally(role: _RoleData, evidence: list[Evidence]) -> tuple[int, int, int, int]:
@@ -437,77 +471,46 @@ def _tally(role: _RoleData, evidence: list[Evidence]) -> tuple[int, int, int, in
     return met, contra, nice, unknown
 
 
-def _fallback_summary(role: _RoleData, evidence: list[Evidence]) -> str:
-    met, contra, _, unknown = _tally(role, evidence)
-    total = sum(r.kind == "must" for r in role.reqs)
-    parts = [f"Quoted evidence supports {met} of {total} must-haves."]
-    if contra:
-        parts.append(f"{contra} must-have(s) are ruled out by the candidate's own words.")
+def _summary(role: _RoleData, evidence: list[Evidence]) -> str:
+    """One to three plain sentences built from the verified verdicts, never from the model."""
+    hide = role.client_name or ""
+    by_id = {e.requirement_id: e.verdict for e in evidence}
+
+    def names(kind: str, verdict: str) -> list[str]:
+        found = [
+            scrub_client_name(r.label, hide)
+            for r in role.reqs
+            if r.kind == kind and by_id[r.id] == verdict
+        ]
+        return sorted(found, key=str.lower)  # requirements have no stored order: keep it stable
+
+    musts = sum(r.kind == "must" for r in role.reqs)
+    met, ruled_out = names("must", "met"), names("must", "contradicted")
+    unknown = names("must", "unknown")
+    nice = names("nice", "met")
+    plural = "s" if len(nice) != 1 else ""
+    nice_part = f"{len(nice)} nice-to-have{plural} ({', '.join(nice)})"
+    if met:
+        noun = "must-haves" if musts != 1 else "must-have"
+        head = f"Quoted evidence supports {len(met)} of {musts} {noun} ({', '.join(met)})"
+        head += f" and {nice_part}." if nice else "."
+    elif nice:
+        head = f"No must-have is supported by quoted evidence, but {nice_part} shown."
+    else:
+        head = "No must-have is supported by quoted evidence."
+    if musts == 0:
+        head = f"This role lists no must-haves; {nice_part} shown." if nice else (
+            "This role lists no must-haves."
+        )
+    parts = [head]
+    if ruled_out:
+        parts.append(f"The candidate's own words rule out: {', '.join(ruled_out)}.")
     if unknown:
-        parts.append(f"{unknown} must-have(s) are not shown and need confirming on the call.")
+        parts.append(f"Not shown: {', '.join(unknown)}.")
     return " ".join(parts)
 
 
-async def _summary(
-    role: _RoleData, scoring: RoleScoring, evidence: list[Evidence], downgraded: bool,
-    llm: LLMClient, interview_id: uuid.UUID,
-) -> str:  # fmt: skip
-    """The summary after the rules: rewritten once from verified evidence if it broke one."""
-    text = scoring.summary.strip()
-    issues = summary_rules.problems(text)
-    if downgraded:
-        issues.append(
-            "an earlier claim could not be backed by a quote and was dropped; "
-            "mention only the evidence below"
-        )
-    if issues or not text:
-        label = {r.id: r for r in role.reqs}
-        hide = role.client_name or ""
-        shown = []
-        for e in evidence:
-            r = label[e.requirement_id]
-            quote = f' "{e.quote}"' if e.quote else ""
-            kind = "must-have" if r.kind == "must" else "nice-to-have"
-            shown.append(f"- {kind} {scrub_client_name(r.label, hide)}: {e.verdict}{quote}")
-        prompt = (
-            f"Role: {role.card.title}\n\nVerified evidence:\n" + "\n".join(shown)
-            + "\n\nProblems with the earlier draft:\n"
-            + "\n".join(f"- {i}" for i in issues or ["it was empty"])
-            + f"\n\nEarlier draft:\n{text}"
-        )  # fmt: skip
-        try:
-            rewrite = await llm.parse(
-                purpose="scoring_summary",
-                system=REWRITE_SYSTEM,
-                messages=[{"role": "user", "content": prompt}],
-                schema=SummaryRewrite,
-                effort=EFFORT,
-                interview_id=interview_id,
-            )
-            text = rewrite.summary.strip()
-        except LLMError:
-            log.warning("summary rewrite failed for role %s", role.id)
-            text = "" if downgraded else text
-    cleaned = summary_rules.clean(text, role.client_name)
-    return cleaned or _fallback_summary(role, evidence)
-
-
 # ---- fits, flags, checks for the call --------------------------------------------------------
-
-
-def _pay_text(m: _Material) -> str | None:
-    """What they said they hope to earn: the interview's fact, else their answer to the question."""
-    fact = m.state.facts.get("pay_expectation")
-    if fact and parse_pay(fact):
-        return fact
-    asked = re.compile(r"\b(?:pay|salary|compensation|comp)\b", re.I)
-    answers = [
-        text
-        for i, (_, speaker, text) in enumerate(m.turns)
-        if speaker == "candidate" and i and m.turns[i - 1][1] == "interviewer"
-        and asked.search(m.turns[i - 1][2]) and parse_pay(text)
-    ]  # fmt: skip
-    return answers[-1] if answers else None
 
 
 def _stated_location(m: _Material) -> str | None:
@@ -517,26 +520,37 @@ def _stated_location(m: _Material) -> str | None:
     return None
 
 
-def _verify_on_call(
-    role: _RoleData, evidence: list[Evidence], m: _Material, auth: WorkAuthReading, exp: Experience
-) -> list[str]:
-    lines = [
-        f"Confirm: {r.label}"
-        for r in role.reqs
-        if r.kind == "must" and _is_unknown(evidence, r.id)
-    ]
+def _common_lines(m: _Material, auth: WorkAuthReading) -> list[str]:
+    """Checks for the call that do not depend on how the model judged a role."""
+    lines = []
     state = m.state
     for topic in FACT_KEYS:
         if topic == "work_authorization" or (topic == EMAIL and m.email_known):
             continue
         if topic in state.facts:
             continue
-        label = _TOPIC_LABELS[topic]
         declined = " (declined to say)" if topic in state.declined_topics else ""
-        lines.append(f"Ask about {label}{declined}")
+        lines.append(f"Ask about {_TOPIC_LABELS[topic]}{declined}")
     lines += auth.verify
-    if m.scanned:
+    if not m.has_resume:
+        lines.append(NO_RESUME_NOTE)
+    elif m.scanned:
         lines.append(SCANNED_NOTE)
+    if m.resume_after_interview:
+        lines.append(LATE_RESUME_NOTE)
+    return lines
+
+
+def _verify_on_call(
+    role: _RoleData, evidence: list[Evidence], m: _Material, auth: WorkAuthReading, exp: Experience
+) -> list[str]:
+    hide = role.client_name or ""
+    lines = [
+        f"Confirm: {scrub_client_name(r.label, hide)}"
+        for r in role.reqs
+        if r.kind == "must" and _is_unknown(evidence, r.id)
+    ]
+    lines += _common_lines(m, auth)
     if exp.left_out:
         lines.append(
             f"{exp.left_out} job(s) on the resume have unclear dates: confirm total experience"
@@ -556,7 +570,7 @@ async def _score_role(
     interview_id: uuid.UUID, today: date,
 ) -> _RoleResult:  # fmt: skip
     exp = experience(m.profile, role.card.relevant_experience_keywords, today)
-    pay = pay_fit(_pay_text(m), role.pay_min, role.pay_max)
+    pay = pay_fit(stated_pay(m.state.facts, m.turns), role.pay_min, role.pay_max)
     loc = location_fit(_stated_location(m), role.card.location, role.card.work_model)
     try:
         scoring = await llm.parse(
@@ -570,14 +584,12 @@ async def _score_role(
     except LLMError as err:  # includes refusals
         log.warning("scoring failed for role %s: %s", role.id, err)
         evidence = [Evidence(requirement_id=r.id, verdict="unknown") for r in role.reqs]
-        return _RoleResult(
-            role, evidence, FAILED_SUMMARY, True, 0, 0, [FAILED_NOTE], pay, loc
-        )  # fmt: skip
-    evidence, downgraded = _evidence(role, scoring, m)
+        lines = list(dict.fromkeys([FAILED_NOTE, *_common_lines(m, auth)]))
+        return _RoleResult(role, evidence, FAILED_SUMMARY, True, 0, 0, lines, pay, loc)
+    evidence = _evidence(role, scoring, m)
     met, contra, nice, _ = _tally(role, evidence)
-    summary = await _summary(role, scoring, evidence, downgraded, llm, interview_id)
     return _RoleResult(
-        role, evidence, summary, False, role_score(met, contra, nice), met,
+        role, evidence, _summary(role, evidence), False, role_score(met, contra, nice), met,
         _verify_on_call(role, evidence, m, auth, exp), pay, loc,
     )  # fmt: skip
 
@@ -595,16 +607,84 @@ def _rank(results: list[_RoleResult]) -> list[_RoleResult]:
     )
 
 
+async def _kept_matches(
+    db: AsyncSession, interview_id: uuid.UUID, open_ids: set[uuid.UUID]
+) -> list[tuple[tuple, Match]]:
+    """Stored matches of roles that are no longer open, with the key they rank by."""
+    rows = (
+        await db.scalars(
+            select(Match)
+            .where(Match.interview_id == interview_id, Match.role_id.not_in(open_ids))
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    kept = []
+    for match in rows:
+        title = await db.scalar(select(Role.title).where(Role.id == match.role_id)) or ""
+        met = await db.scalar(
+            select(func.count())
+            .select_from(MatchEvidence)
+            .join(RoleRequirement, RoleRequirement.id == MatchEvidence.requirement_id)
+            .where(
+                MatchEvidence.match_id == match.id,
+                MatchEvidence.verdict == "met",
+                RoleRequirement.kind == "must",
+            )
+        )
+        trend = await db.scalar(
+            select(TrendPoint.score)
+            .where(TrendPoint.interview_id == interview_id, TrendPoint.role_id == match.role_id)
+            .order_by(TrendPoint.turn_n.desc(), TrendPoint.created_at.desc())
+            .limit(1)
+        )
+        key = (match.needs_review, -match.score, -(met or 0), -float(trend or 0), title.lower(),
+               str(match.role_id))  # fmt: skip
+        kept.append((key, match))
+    return kept
+
+
 async def _persist(
     db: AsyncSession, interview_id: uuid.UUID, m: _Material, auth: WorkAuthReading,
-    ranked: list[_RoleResult],
+    ranked: list[_RoleResult], mine: datetime, keep_closed: bool,
 ) -> None:  # fmt: skip
-    await db.execute(delete(Match).where(Match.interview_id == interview_id))
-    for rank, r in enumerate(ranked, start=1):
+    """Store everything and finish the claim, in one transaction. The claim must still be ours."""
+    done = await db.execute(
+        update(Interview)
+        .where(
+            Interview.id == interview_id,
+            Interview.scoring_status == "running",
+            Interview.scoring_started_at == mine,
+        )
+        .values(scoring_status="done")
+        .returning(Interview.id)
+    )
+    if done.first() is None:  # taken over by another scorer: do not write over theirs
+        await db.rollback()
+        raise ScoringInProgressError("this interview's scoring was taken over by another call")
+    open_ids = {r.role.id for r in ranked}
+    kept = await _kept_matches(db, interview_id, open_ids) if keep_closed else []
+    await db.execute(
+        delete(Match).where(
+            Match.interview_id == interview_id,
+            Match.role_id.not_in([k[1].role_id for k in kept]) if kept else True,
+        )
+    )
+    entries: list[tuple[tuple, _RoleResult | Match]] = [
+        (
+            (r.failed, -r.score, -r.met_musts, -r.role.trend, r.role.title.lower(), str(r.role.id)),
+            r,
+        )
+        for r in ranked
+    ] + list(kept)
+    entries.sort(key=lambda e: e[0])
+    for rank, (_, item) in enumerate(entries, start=1):
+        if isinstance(item, Match):
+            item.rank = rank
+            continue
         row = Match(
-            interview_id=interview_id, role_id=r.role.id, score=r.score, rank=rank,
-            summary=r.summary, verify_on_call=r.verify, pay_fit=r.pay, location_fit=r.location,
-            needs_review=r.failed,
+            interview_id=interview_id, role_id=item.role.id, score=item.score, rank=rank,
+            summary=item.summary, verify_on_call=item.verify, pay_fit=item.pay,
+            location_fit=item.location, needs_review=item.failed,
         )  # fmt: skip
         db.add(row)
         await db.flush()
@@ -613,25 +693,26 @@ async def _persist(
                 match_id=row.id, requirement_id=e.requirement_id, verdict=e.verdict,
                 quote=e.quote, source=e.source, turn_n=e.turn_n,
             )
-            for e in r.evidence
+            for e in item.evidence
         )  # fmt: skip
-    if auth.authorized is not None:
+    if auth.authorized is not None or auth.reached:
+        # A clear answer sets the flag; an answer that was unclear or conflicting clears an
+        # earlier one, which may be wrong. A topic that never came up leaves it alone.
         await db.execute(
             update(Candidate)
             .where(Candidate.id == m.candidate_id)
             .values(work_authorized=auth.authorized, work_auth_evidence=auth.evidence)
         )
-    await db.execute(
-        update(Interview).where(Interview.id == interview_id).values(scoring_status="done")
-    )
     await db.commit()
 
 
-async def _mark_failed(db: AsyncSession, interview_id: uuid.UUID) -> None:
+async def _mark_failed(db: AsyncSession, interview_id: uuid.UUID, mine: datetime) -> None:
     try:
         await db.rollback()
         await db.execute(
-            update(Interview).where(Interview.id == interview_id).values(scoring_status="failed")
+            update(Interview)
+            .where(Interview.id == interview_id, Interview.scoring_started_at == mine)
+            .values(scoring_status="failed")
         )
         await db.commit()
     except Exception:
@@ -645,24 +726,27 @@ async def score_interview(
 
     Returns the stored matches in rank order. The work is claimed through `scoring_status` in one
     UPDATE, so two simultaneous calls do not both score; a failed run can be started again; a
-    finished one returns what is stored unless `force` replaces it. Everything is read first and
-    no transaction is open during the model calls. A role whose call is refused or fails gets a
-    match with needs_review and score 0; if every role fails nothing is stored, the status is
-    "failed" and ScoringFailedError is raised. Any other error also sets "failed" and is raised.
-    Also sets candidates.work_authorized and work_auth_evidence from the candidate's own words
-    when they are clear (never part of the score), and the session's transaction is committed.
+    claim still "running" after ten minutes is taken over; a finished one returns what is stored
+    unless `force` replaces it (matches of roles closed since are kept and the ranks run 1..n).
+    Everything is read first and no transaction is open during the model calls. A role whose call
+    is refused or fails gets a match with needs_review and score 0; if every role fails nothing is
+    stored, the status is "failed" and ScoringFailedError is raised. Any other error also sets
+    "failed" and is raised. Also sets candidates.work_authorized and work_auth_evidence from the
+    candidate's own words when they are clear (never part of the score), clears them when the
+    answer was unclear, and the session's transaction is committed.
     """
-    stored = await _claim(db, interview_id, force)
+    stored, mine = await _claim(db, interview_id, force)
     if stored is not None:
         return stored
+    assert mine is not None
     try:
         material, roles = await _load(db, interview_id)
         await db.commit()  # no transaction while the model works
-        if not roles:
-            await _persist(db, interview_id, material, WorkAuthReading(), [])
-            return []
-        today = date.today()
         auth = read_work_auth(material.turns)
+        if not roles:
+            await _persist(db, interview_id, material, auth, [], mine, force)
+            return await _stored_matches(db, interview_id)
+        today = date.today()
         text = _material_text(material, today)
         sem = asyncio.Semaphore(MAX_PARALLEL)
 
@@ -680,8 +764,10 @@ async def score_interview(
             results += [t.result() for t in tasks]
         if all(r.failed for r in results):
             raise ScoringFailedError("every role failed; nothing was stored")
-        await _persist(db, interview_id, material, auth, _rank(results))
+        await _persist(db, interview_id, material, auth, _rank(results), mine, force)
+    except ScoringInProgressError:
+        raise
     except BaseException:
-        await _mark_failed(db, interview_id)
+        await _mark_failed(db, interview_id, mine)
         raise
     return await _stored_matches(db, interview_id)

@@ -8,6 +8,17 @@ _COUNTRY_WIDE = {"united states", "usa", "us", "u.s.", "u.s.a.", "remote", "anyw
                  "united states (remote)", "remote (us)", "us remote", "remote, us"}  # fmt: skip
 
 
+_REMOTE_ONLY = re.compile(
+    r"remote[- ]only|only remote|fully remote|100% remote|strictly remote|must be remote|"
+    r"remote work only|only (?:want|looking for|do|work) (?:\w+ ){0,2}remote"
+)
+_RELOCATING = re.compile(r"relocat|move to|moving to|willing to move|commut|open to moving")
+_NEGATING = re.compile(
+    r"\b(?:not|never|outside|far from|other than|except|no longer|used to be|moved from|"
+    r"from)\b|n't\b"
+)
+
+
 def location_fit(stated: str | None, role_location: str, work_model: str) -> bool | None:
     """True, False, or None when it cannot be told.
 
@@ -31,5 +42,16 @@ def location_fit(stated: str | None, role_location: str, work_model: str) -> boo
     )
     if nationwide:
         return True
+    said = (stated or "").lower().replace("\u2019", "'")
+    if _REMOTE_ONLY.search(said):
+        return False  # a city-bound role, and they will only work remotely
     city = re.split(r"[,(]", role_location)[0].strip().lower()
-    return True if city and city in (stated or "").lower() else None
+    if not city or _RELOCATING.search(said):
+        return None
+    for m in re.finditer(rf"(?<!\w){re.escape(city)}(?!\w)", said):
+        clause = re.split(r"[,;.!?]|\bbut\b", said[: m.start()])[-1]
+        if not _NEGATING.search(clause) and not _NEGATING.search(
+            re.split(r"[,;.!?]", said[: m.start()])[-1]
+        ):
+            return True
+    return None

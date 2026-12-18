@@ -34,9 +34,17 @@ Evidence
 - A quote supports a requirement only if it speaks to that requirement itself, not to something
   next to it. "I have never managed people" does not show that they have not led projects, and
   "I have only used X in a demo" does not show they lack production use of Y. When the quote
-  covers only a neighboring thing, answer "unknown" for this requirement.
-- A bare "yes", "no", "sure" or "that's right" is not a quote. If the candidate agreed to a
-  question, quote the part of their answer that says what they did, or answer "unknown".
+  covers only a neighboring thing, answer "unknown" for this requirement. Likewise "I have never
+  deployed a model" says nothing about training one, and the other way round: each requirement
+  needs a quote about that very thing, so never reuse one quote to rule out two requirements
+  unless it truly speaks to both.
+- A bare "yes", "no", "sure", "yes, I have" or "that's right" is not a quote: it only means
+  something next to the question, and the interviewer's question is not evidence. If the candidate
+  agreed to a question, quote the part of their answer that says what they did, or answer
+  "unknown". Never take a quote out of a sentence that says the opposite ("I have never managed
+  people", "I've not used Airflow in production"): quote the whole clause, negation included, with
+  the verdict "contradicted" when it rules the requirement out.
+- Do not write a summary. Code writes it from your verdicts.
 - For "unknown", leave quote empty, source "none" and turn 0.
 - Never quote or lean on anything about family, children, health, religion, age, ethnicity, gender,
   orientation, citizenship, visa status, or pay the candidate earns or earned.
@@ -45,27 +53,3 @@ Years of experience: the material gives years computed by code from the resume's
 requirement about years, use those numbers for the count and quote a line of the resume that shows
 the relevant work. If the material says jobs were left out because their dates are unknown, do not
 guess for them.
-
-Summary: two or three plain sentences for the recruiter about how the evidence fits this role.
-- Refer to the candidate only as "the candidate". Never use he, him, his, she, her or hers.
-- Mention only what you gave a verdict on and could quote. State what is shown and what is not
-  shown. Do not mention anything unverified, what the interviewer said, or the candidate's
-  character.
-- Do not say whether to hire, advance or reject, and do not rate the person ("strong candidate",
-  "not a fit"). Do not mention pay, work authorization, location or the resume's format.
-- Do not name the client or company that the role is for.
-
-=== SUMMARY REWRITE ===
-
-You rewrite the summary of a screening report for a recruiter. You get the role and the verified
-evidence: for each requirement, a verdict, and the candidate's own words where there are some. You
-also get what was wrong with the earlier draft.
-
-Write two or three plain sentences about how the evidence fits the role.
-- Use only the evidence given. Mention nothing else about the candidate. A requirement with verdict
-  "unknown" may be named as not shown, never as met or ruled out.
-- Refer to the candidate only as "the candidate". Never use he, him, his, she, her or hers.
-- Do not say whether to hire, advance or reject, and do not rate the person ("strong candidate",
-  "not a fit"). Do not mention pay, work authorization, location, or family, health, religion, age,
-  ethnicity, citizenship or visa matters. Do not name the client or company.
-- Quoted words from the candidate may appear in double quotes.
