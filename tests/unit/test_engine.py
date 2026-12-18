@@ -9,6 +9,7 @@ import pytest
 from app.embeddings.fake import FakeEmbedder
 from app.interview import engine as engine_module
 from app.interview.engine import FALLBACK_CLOSE, FALLBACKS, InterviewEngine, RoleView
+from app.interview.messages import render_system
 from app.interview.state import (
     OPENING_TOPICS,
     InterviewFinishedError,
@@ -705,3 +706,18 @@ def test_prompt_covers_the_rules():
         "authorized to work in the us",
     ):  # fmt: skip
         assert phrase in text, phrase
+
+
+async def test_keywords_that_name_a_hidden_client_are_dropped_in_any_case():
+    role = views(1)[0]
+    must = role.card.must_haves[0].model_copy(
+        update={"recognize_by": ["halcyon", "HALCYON claims", "Halcyon Mutual EDI", "EDI 837"]}
+    )
+    hidden = replace(role, client_name="Halcyon Mutual",
+                     card=role.card.model_copy(update={"must_haves": [must]}))  # fmt: skip
+    text = render_system([hidden])
+    assert "halcyon" not in text.lower() and "Signs: EDI 837." in text
+    only = must.model_copy(update={"recognize_by": ["halcyon"]})
+    hidden = replace(hidden, card=role.card.model_copy(update={"must_haves": [only]}))
+    assert "Signs" not in render_system([hidden])
+    assert "halcyon" in render_system([replace(hidden, is_public=True)])

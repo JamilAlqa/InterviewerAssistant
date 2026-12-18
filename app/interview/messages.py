@@ -11,7 +11,7 @@ from uuid import UUID
 
 from app.candidates.schemas import CandidateProfile
 from app.interview.state import InterviewState, Line, RoleView
-from app.roles.names import scrub_client_name
+from app.roles.names import drop_client_keywords, scrub_client_name
 
 PROMPT_PATH = Path(__file__).resolve().parent.parent / "llm" / "prompts" / "interviewer.md"
 
@@ -61,6 +61,14 @@ def scrub_hidden(text: str, roles: list[RoleView]) -> str:
     return text
 
 
+def visible_keywords(keywords: list[str], roles: list[RoleView]) -> list[str]:
+    """The keywords that do not name the client of any non-public role."""
+    for r in roles:
+        if not r.is_public:
+            keywords = drop_client_keywords(keywords, r.client_name)
+    return keywords
+
+
 def must_have_keys(roles: list[RoleView]) -> dict[str, str]:
     """Short labels the model uses (M1, M2, ...) to state keys, numbered across the sorted roles."""
     keys = [f"{r.id}:{i}" for r in roles for i in range(len(r.card.must_haves))]
@@ -86,7 +94,8 @@ def render_system(roles: list[RoleView]) -> str:
         out.append("Must-haves:")
         for m in c.must_haves:
             n += 1
-            signs = f" Signs: {s(', '.join(m.recognize_by))}." if m.recognize_by else ""
+            words = visible_keywords(m.recognize_by, roles)
+            signs = f" Signs: {s(', '.join(words))}." if words else ""
             out.append(f"- M{n} {s(m.label)}: {s(m.description)}{signs}")
         if c.nice_to_haves:
             out.append(f"Nice to have: {s('; '.join(m.label for m in c.nice_to_haves))}")

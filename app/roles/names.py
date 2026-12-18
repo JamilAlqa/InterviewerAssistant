@@ -94,3 +94,20 @@ def scrub_client_name(text: str, client_name: str) -> str:
     for pattern in (full, *partial):
         text = _replace(pattern, text)
     return text
+
+
+def drop_client_keywords(keywords: list[str], client_name: str | None) -> list[str]:
+    """The recognition keywords without those that hold the first distinctive word of the client's
+    name, in any case.
+
+    Dropped, not replaced: "the client claims" helps nobody recognize a skill. A word of five
+    letters or more counts anywhere in the keyword ("halcyonmutual.com"), a shorter one only as a
+    word of its own ("arc", not "search"). Losing a keyword costs little, naming the client a lot.
+    """
+    words = core_words(client_name or "")
+    if not words:
+        return keywords
+    first = re.escape(words[0])
+    if len(words[0]) < 5:
+        first = rf"(?<![A-Za-z0-9]){first}(?![A-Za-z0-9])"
+    return [k for k in keywords if not re.search(first, k, re.IGNORECASE)]

@@ -1,6 +1,6 @@
 import pytest
 
-from app.roles.names import names_client, scrub_client_name
+from app.roles.names import drop_client_keywords, names_client, scrub_client_name
 
 
 @pytest.mark.parametrize("client", ["&", "And", "  "])
@@ -22,3 +22,19 @@ def test_a_name_without_distinctive_words_scrubs_nothing(client):
 def test_the_and_ampersand_do_not_hide_the_client(client, text, expected):
     assert names_client(text, client)
     assert scrub_client_name(text, client) == expected
+
+
+@pytest.mark.parametrize(
+    ("client", "keywords", "kept"),
+    [
+        ("Halcyon Mutual", ["Halcyon Mutual claims", "halcyon", "HALCYON", "Spark"], ["Spark"]),
+        ("Halcyon Mutual", ["halcyonmutual.com", "halcyon_dw", "myHalcyon", "mutual funds"],
+         ["mutual funds"]),
+        ("The Arc Group", ["arc", "ARC platform", "arc-flow", "search", "architecture"],
+         ["search", "architecture"]),
+        (None, ["halcyon"], ["halcyon"]),
+        ("&", ["and", "Spark"], ["and", "Spark"]),
+    ],
+)  # fmt: skip
+def test_keywords_that_hold_the_clients_first_word_are_dropped(client, keywords, kept):
+    assert drop_client_keywords(keywords, client) == kept
