@@ -15,8 +15,9 @@ email, location or headline, and an empty list when there is nothing for a list.
 - jobs: every job, newest first, as written.
   - title and company: as written. Empty string if the resume omits one.
   - start and end: write "YYYY-MM". If only a year is given, write "YYYY" and nothing else. Write
-    end as null for a job described as current ("present", "now"). If a date is missing or you
-    cannot read it, write "" for start and null for end. Never make a date up.
+    end as null only for a job the resume describes as current ("present", "now"). If a date is
+    missing or you cannot read it, write "" for it (start or end). Never make a date up, and never
+    write null for an end date that is merely unreadable.
   - summary: one or two plain sentences of what the person did there, using the resume's own
     facts and wording. No praise, and no pronouns for the person.
 - skills: the tools, languages and technologies the resume names, each once.

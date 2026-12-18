@@ -5,7 +5,7 @@ class Job(BaseModel):
     title: str
     company: str
     start: str  # "YYYY-MM"; "" when the resume gives no usable start date
-    end: str | None  # "YYYY-MM"; None for a current job or an unusable end date
+    end: str | None  # "YYYY-MM"; None only for a current job; "" when the end is unknown
     summary: str
 
 

@@ -14,7 +14,14 @@ from app.embeddings.base import Embedder
 
 
 def _job_chunk(job: Job) -> str:
-    when = f" ({job.start} to {job.end or 'present'})" if job.start else ""
+    if not job.start:
+        when = ""
+    elif job.end is None:
+        when = f" ({job.start} to present)"
+    elif job.end:
+        when = f" ({job.start} to {job.end})"
+    else:
+        when = f" (from {job.start})"
     head = f"{job.title} at {job.company}{when}".strip()
     return f"{head}. {job.summary}".strip() if job.summary.strip() else head
 

@@ -207,13 +207,15 @@ def _normalize_month(raw: str | None, *, end: bool) -> str | None:
 
 
 def _normalize_job(job: Job) -> Job:
-    current = job.end is not None and job.end.strip().lower().rstrip(".") in _CURRENT
-    return job.model_copy(
-        update={
-            "start": _normalize_month(job.start, end=False) or "",
-            "end": None if current else _normalize_month(job.end, end=True),
-        }
-    )
+    """end: None only for a current-job marker (or a model null); "" when unknown."""
+    start = _normalize_month(job.start, end=False) or ""
+    if job.end is None or job.end.strip().lower().rstrip(".") in _CURRENT:
+        end: str | None = None
+    else:
+        end = _normalize_month(job.end, end=True) or ""
+        if end and start and end < start:
+            end = ""  # ends before it starts: keep the start, the end is unknown
+    return job.model_copy(update={"start": start, "end": end})
 
 
 def _squash(s: str) -> str:
@@ -276,7 +278,7 @@ async def parse_resume(
             {"type": "text", "text": "The resume is the attached PDF. Extract the profile."},
         ]
         text = ""
-    elif not text.strip():
+    elif len(text.strip()) < MIN_TEXT_CHARS:
         raise ResumeError(_NO_TEXT)
     else:
         content = f"<resume>\n{text}\n</resume>"

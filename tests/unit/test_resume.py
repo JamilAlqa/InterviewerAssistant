@@ -165,6 +165,31 @@ def test_password_protected_pdf_refused(tmp_path):
         extract_resume_text(write(tmp_path, "r.pdf", buf.getvalue()))
 
 
+def _encrypted_pdf(user: str, owner: str | None = None) -> bytes:
+    w = PdfWriter()
+    w.add_blank_page(width=100, height=100)
+    w.encrypt(user, owner_password=owner, algorithm="AES-256")
+    buf = io.BytesIO()
+    w.write(buf)
+    return buf.getvalue()
+
+
+def test_aes_pdf_with_owner_password_only_is_read(tmp_path):
+    # Opens without a password (empty user password); only editing is restricted.
+    p = write(tmp_path, "r.pdf", _encrypted_pdf("", owner="owner-secret"))
+    assert len(extract_resume_text(p).strip()) < 200  # blank page, but no error
+
+
+def test_aes_pdf_that_needs_a_password_to_open_is_refused(tmp_path):
+    with pytest.raises(ResumeError, match="password"):
+        extract_resume_text(write(tmp_path, "r.pdf", _encrypted_pdf("secret")))
+
+
+async def test_scanned_aes_pdf_needing_a_password_is_refused():
+    with pytest.raises(ResumeError, match="password"):
+        await parse_resume("", FakeLLM([]), pdf=_encrypted_pdf("secret"))
+
+
 def test_corrupt_docx_refused(tmp_path):
     with pytest.raises(ResumeError, match="could not open"):
         extract_resume_text(write(tmp_path, "r.docx", b"PK\x03\x04" + b"junk" * 100))
@@ -237,9 +262,12 @@ async def test_enough_text_is_sent_as_text_even_when_pdf_is_given():
     assert isinstance(content, str) and "Northwind Analytics" in content
 
 
-async def test_short_text_without_pdf_raises():
+@pytest.mark.parametrize("text", ["", "   ", "Dana Whitfield, data engineer", "x" * 199])
+async def test_short_text_without_pdf_raises_and_makes_no_model_call(text):
+    llm = FakeLLM([])
     with pytest.raises(ResumeError, match="almost no text"):
-        await parse_resume("   ", FakeLLM([]))
+        await parse_resume(text, llm)
+    assert llm.calls == []
 
 
 async def test_scanned_pdf_over_20_pages_refused():
@@ -310,15 +338,24 @@ async def test_resume_text_is_wrapped_as_data_and_call_is_cheap_and_structured()
         ("Sept. 2018", "Present", "2018-09", None),
         ("03/2019", "current", "2019-03", None),
         ("2019-03-15", "2021-11-30", "2019-03", "2021-11"),
-        ("2019-13", "2021-00", "", None),
-        ("sometime back", "recently", "", None),
-        ("", "", "", None),
+        ("2019-13", "2021-00", "", ""),
+        ("sometime back", "recently", "", ""),
+        ("2019-03", "unclear", "2019-03", ""),
+        ("", "", "", ""),
+        ("2021-05", "2019-02", "2021-05", ""),  # ends before it starts: end unknown
+        ("2021", "2021", "2021-01", "2021-12"),
     ],
 )
 async def test_dates_are_normalized_or_dropped(raw_start, raw_end, start, end):
-    job = Job(title="Eng", company="Acme", start=raw_start, end=raw_end or None, summary="")
+    job = Job(title="Eng", company="Acme", start=raw_start, end=raw_end, summary="")
     out = await parse_resume(LONG, FakeLLM([profile(jobs=[job])]))
     assert (out.jobs[0].start, out.jobs[0].end) == (start, end)
+
+
+async def test_model_null_end_stays_null_meaning_current():
+    job = Job(title="Eng", company="Acme", start="2020-01", end=None, summary="")
+    out = await parse_resume(LONG, FakeLLM([profile(jobs=[job])]))
+    assert out.jobs[0].end is None
 
 
 async def test_a_bad_date_does_not_fail_the_parse():
@@ -343,6 +380,15 @@ def test_resume_chunks_one_per_job_plus_skills_and_headline_education():
     assert "2015-01" in chunks[1] and "2018-12" in chunks[1]
     assert chunks[2].startswith("Skills:") and "Airflow" in chunks[2]
     assert "Senior data engineer" in chunks[3] and "UT Austin" in chunks[3]
+
+
+def test_resume_chunk_does_not_call_an_unknown_end_present():
+    job = Job(title="Analyst", company="Contoso", start="2015-01", end="", summary="BI")
+    (chunk,) = resume_chunks(profile(jobs=[job], skills=[], headline=None, education=[]))
+    assert "present" not in chunk and "2015-01" in chunk
+    job = Job(title="Analyst", company="Contoso", start="", end="", summary="BI")
+    (chunk,) = resume_chunks(profile(jobs=[job], skills=[], headline=None, education=[]))
+    assert "present" not in chunk and "()" not in chunk
 
 
 def test_resume_chunks_skip_empty_parts():
