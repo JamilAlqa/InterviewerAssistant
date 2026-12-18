@@ -6,8 +6,9 @@ import pytest
 import pytest_asyncio
 from alembic import command
 from alembic.config import Config
+from sqlalchemy import text
 from sqlalchemy.engine import make_url
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.config import get_settings
 
@@ -96,4 +97,19 @@ async def session(test_db_url: str) -> AsyncIterator[AsyncSession]:
         ) as s:
             yield s
         await outer.rollback()
+    await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def committed_db(test_db_url: str) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    """A sessionmaker whose sessions are real, separate connections that really commit.
+
+    For tests where two connections must see or block each other. Everything is wiped afterwards.
+    Do not combine with `session`: the wipe would wait for its open transaction.
+    """
+    engine = create_async_engine(test_db_url)
+    yield async_sessionmaker(engine, expire_on_commit=False)
+    async with engine.begin() as conn:
+        # TRUNCATE skips the row trigger that protects turns.
+        await conn.execute(text("TRUNCATE recruiters, llm_calls CASCADE"))
     await engine.dispose()
