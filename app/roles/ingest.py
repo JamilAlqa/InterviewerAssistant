@@ -21,7 +21,11 @@ WORK_AUTH = re.compile(
     r"|legally (?:able|permitted|entitled) to work|\bvisas?\b|\bh-?1-?b\b|green[- ]?card"
     r"|citizenship|\b(?:u\.?s\.?a?|american)\s+citizens?\b|\bcitizens? of\b"
     r"|(?:visa|work|immigration|employment)\s+sponsorship|sponsor(?:ed|ing)? (?:a |your )?visa"
-    r"|\b(?:no|requires?|needs?)\s+sponsorship",
+    r"|\b(?:no|requires?|needs?|employer)\s+sponsorship"
+    r"|without (?:needing |requiring |the need for |a need for )?sponsorship"
+    r"|(?<!executive )\bsponsorship (?:is |will be )?(?:not )?(?:required|needed|available|offered)"
+    r"|authori[sz]ation to work\b|eligible for (?:u\.?s\.? )?employment"
+    r"|able to work\b[^.;]{0,40}\blegally\b",
     re.IGNORECASE,
 )
 _NUMBER = re.compile(r"\$?\s*(\d[\d,]*(?:\.\d+)?)\s*([kK])?(?![\d,])")

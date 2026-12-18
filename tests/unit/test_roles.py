@@ -245,7 +245,11 @@ async def test_work_authorization_must_have_triggers_retry_then_passes():
     "text",
     ["US citizen", "H-1B visa sponsorship", "Green card holder", "Work authorization",
      "Legally authorized to work in the United States", "No sponsorship available",
-     "Eligible to work in the US", "Requires visa sponsorship"],
+     "Eligible to work in the US", "Requires visa sponsorship",
+     "Authorization to work in the US", "Sponsorship required", "Sponsorship is not available",
+     "Employer sponsorship", "Able to work without sponsorship",
+     "Work without requiring sponsorship", "Eligible for employment in the US",
+     "Able to work in the US legally"],
 )  # fmt: skip
 async def test_work_authorization_in_any_requirement_is_dropped_after_retry(text):
     musts = [*card(4).must_haves, wa_req(text)]
@@ -265,7 +269,9 @@ async def test_dropping_work_authorization_can_leave_too_few_must_haves():
 @pytest.mark.parametrize(
     "text",
     ["Executive sponsorship", "OAuth authorization", "Authorization systems design",
-     "Sponsor-level stakeholder management", "Citizen data science tooling"],
+     "Sponsor-level stakeholder management", "Citizen data science tooling",
+     "Executive sponsorship required", "Authorization systems", "Citizen developer program",
+     "Able to work in the US Eastern time zone"],
 )  # fmt: skip
 async def test_unrelated_authorization_words_are_kept(text):
     c = card(must_haves=[*card(3).must_haves, wa_req(text)])
