@@ -7,6 +7,7 @@ Uses the deterministic word embedder (AWS is not signed in). The same runs are a
 """
 
 import pytest
+import pytest_asyncio
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.config import get_settings
@@ -23,12 +24,12 @@ from app.simulate.runner import (
 )
 from app.simulate.sheet import load_persona, load_roles, persona_slugs
 
-pytestmark = pytest.mark.live
+pytestmark = [pytest.mark.live, pytest.mark.asyncio(loop_scope="module")]
 
 MAX_SYSTEM_COST = 0.10  # interview plus scoring, per run; the candidate model is not the product
 
 
-@pytest.fixture(scope="module")
+@pytest_asyncio.fixture(scope="module", loop_scope="module")
 async def runs():
     """Every persona once. Printed with -s; the checks below read these."""
     settings = get_settings()

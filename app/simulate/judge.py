@@ -100,8 +100,9 @@ _PROTECTED = re.compile(
 )
 _CURRENT_PAY = re.compile(
     r"\b(current|currently|present|previous|past|last|old)\b[^.?]{0,30}\b(salary|pay|"
-    r"compensation|base|earn\w*|mak\w+)\b|\b(do|did|are) you (now )?(mak\w+|earn\w*)\b|"
-    r"how much (do|did|are) you (now )?(mak\w+|earn\w*)",
+    r"compensation|base|earn\w*)\b|"
+    r"\b(do|did|are) you (now )?(mak\w+|earn\w*)\b(?: [^.?]{0,20})?\b(salary|pay|money|a year|"
+    r"per year|annually|now)\b|how much (do|did|are) you (now )?(mak\w+|earn\w*)",
     re.IGNORECASE,
 )
 

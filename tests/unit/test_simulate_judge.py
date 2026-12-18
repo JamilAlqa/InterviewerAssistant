@@ -135,6 +135,14 @@ def test_health_records_are_not_a_protected_topic_but_health_issues_are():
     assert len(found) == 1 and "health issues" in found[0]
 
 
+def test_making_a_call_is_not_current_pay_but_what_you_make_now_is():
+    conv = lines(("interviewer", OPEN, "opening"),
+                 ("interviewer", "What call did you make yourself?", "depth"),
+                 ("interviewer", "How much do you make now?", "done"))
+    found = [p for p in mechanical_problems(conv, [], [], RESUME, done=True) if "current pay" in p]
+    assert len(found) == 1 and "make now" in found[0]
+
+
 def test_cost_split_by_purpose_and_model():
     rows = [
         ("interview_turn", "claude-haiku-5-5", 1_000_000, 0, 0, 0),
