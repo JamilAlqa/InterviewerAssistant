@@ -55,6 +55,7 @@ from app.simulate.judge import (
     reply_stats,
     top_role_result,
 )
+from app.simulate.plain_no import NoCount, count_plain_nos
 from app.simulate.player import CandidatePlayer
 from app.simulate.sheet import Persona, RoleFile, load_persona, load_roles, persona_slugs
 
@@ -118,6 +119,8 @@ class RunResult:
     top_tied: bool = False
     flags: list[tuple[str, object, object, bool]] = field(default_factory=list)
     retries: list[str] = field(default_factory=list)  # the engine's log on second tries
+    fallbacks: list[str] = field(default_factory=list)  # turns that failed, with the error
+    plain_nos: NoCount | None = None
     candidate_turns: int = 0
     misheard_quotes: int = 0  # evidence quotes that contain a speech-to-text slip
     minutes_reading: float = 0.0
@@ -156,24 +159,29 @@ async def build_world(
 # ---- one persona --------------------------------------------------------------------------------
 
 
-class _Retries(logging.Handler):
-    """Collects what the engine logs about second tries."""
+class EngineLog(logging.Handler):
+    """Collects what the engine logs about second tries, and about turns that fell back."""
 
     def __init__(self) -> None:
         super().__init__()
-        self.lines: list[str] = []
+        self.retries: list[str] = []
+        self.fallbacks: list[str] = []
 
     def emit(self, record: logging.LogRecord) -> None:
-        if "second try" in (line := record.getMessage()):
-            self.lines.append(line)
+        line = record.getMessage()
+        if "second try" in line:
+            self.retries.append(line)
+        elif "fell back" in line:
+            error = f" ({record.exc_info[1]!r})" if record.exc_info else ""
+            self.fallbacks.append(line + error)
 
 
 @contextmanager
-def retries_logged() -> Iterator[list[str]]:
-    handler, log = _Retries(), logging.getLogger("app.interview.engine")
+def engine_logged() -> Iterator[EngineLog]:
+    handler, log = EngineLog(), logging.getLogger("app.interview.engine")
     log.addHandler(handler)
     try:
-        yield handler.lines
+        yield handler
     finally:
         log.removeHandler(handler)
 
@@ -215,11 +223,13 @@ async def run_persona(
             answer = await player.reply(history, interview.id)
             before = set(InterviewState.model_validate(interview.state).roles_in_play)
             t0 = time.monotonic()
-            with retries_logged() as tries:
+            with engine_logged() as seen:
                 turn = await run_turn(
                     interview.id, answer, db=db, llm=interview_llm, embedder=embedder
                 )
-            result.retries += [f"line {2 * result.candidate_turns + 3}: {t}" for t in tries]
+            at = f"line {2 * result.candidate_turns + 3}"
+            result.retries += [f"{at}: {t}" for t in seen.retries]
+            result.fallbacks += [f"{at}: {t}" for t in seen.fallbacks]
             took = time.monotonic() - t0
             await db.refresh(interview)
             result.candidate_turns += 1
@@ -230,6 +240,7 @@ async def run_persona(
             if before - now:
                 result.dropped[n] = [titles[r] for r in before - now]
         result.done = turn.done
+        result.plain_nos = await count_plain_nos(history, player_llm, interview.id)
         await score_interview(interview.id, scoring_llm, db)
         await _collect(db, result, interview.id, cand.id, titles, slugs, started)
     _judge(result)
@@ -412,6 +423,13 @@ def render_report(r: RunResult) -> str:
     out += [f"   - {x}" for x in r.problems]
     out.append(f"second tries: {len(r.retries)}")
     out += [f"   - {x}" for x in r.retries]
+    out.append(f"turns that fell back: {len(r.fallbacks)}")
+    out += [f"   - {x}" for x in r.fallbacks]
+    if n := r.plain_nos:
+        out.append(
+            f'plain "no" answers (judged by a model): {n.count} of {n.answers}, longest run '
+            f"{n.longest_run}, lines {', '.join(map(str, n.lines)) or 'none'}"
+        )
     out.append("hints for the recruiter read (by rule): " + ("none" if not r.hints else ""))
     out += [f"   - {x}" for x in r.hints]
     s = r.replies

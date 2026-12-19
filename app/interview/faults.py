@@ -20,6 +20,14 @@ from app.interview.spoken import (
 from app.interview.state import InterviewState, TurnDecision
 
 
+def _labels_wanted(d: TurnDecision, state: InterviewState, open_must_haves: str) -> bool:
+    """Whether a question is meant to be for an open must-have. Without its label nobody knows
+    later that it was asked."""
+    return state.phase in ("narrowing", "depth") and bool(open_must_haves) and not is_closing(
+        d.reply
+    )  # fmt: skip
+
+
 @dataclass(frozen=True)
 class Fault:
     kind: str  # for the log
@@ -58,11 +66,14 @@ def find_faults(
     auth_settled: bool,
     askable: set[str],
     open_must_haves: str,
+    own_work: bool,
+    closest: set[str],
 ) -> list[Fault]:
     """`state` is the one the reply belongs to, before the model's report is merged into it;
     `earlier` are the interviewer's lines so far, `keys` the state keys of the must-have labels,
     `askable` the ids of the roles that questions may be about, and `open_must_haves` what is not
-    asked about yet in those, in words for the model."""
+    asked about yet in those, in words for the model. `own_work`: this turn is about work they have
+    told about, not about a must-have of another role than the `closest`."""
     if not d.reply.strip():
         return [Fault("blank reply", 100, "It was empty.")]
     out = []
@@ -128,7 +139,21 @@ def find_faults(
         if open_must_haves
         else "Ask about something they enjoy or want to do next."
     )
-    if about and not any(key.split(":")[0] in askable for key in about.values()):
+    if own_work:
+        if about and not any(key.split(":")[0] in closest for key in about.values()):
+            out.append(Fault("not their own work", 25, (
+                f"{', '.join(about)} belongs to another role. This question is about their own "
+                "work: ask for one new concrete detail of something they have already told you "
+                "about, and name no must-have of another role."
+            )))  # fmt: skip
+        return out
+    if not about and asks and _labels_wanted(d, state, open_must_haves):
+        out.append(Fault("no must-have named", 10, (
+            "must_haves_asked is empty. A question here is for one of the open must-haves, with "
+            "its label in must_haves_asked. If yours is about something else, they have answered "
+            f"that already or it does not matter for a role: leave it. {instead}"
+        )))  # fmt: skip
+    elif about and not any(key.split(":")[0] in askable for key in about.values()):
         out.append(Fault("role is out", 25, (
             f"{', '.join(about)} belongs to a role that gets no more questions. {instead}"
         )))  # fmt: skip

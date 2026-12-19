@@ -19,8 +19,8 @@ from app.embeddings.base import Embedder
 from app.interview.facts import (
     AUTH_ANSWERED,
     asks_about_authorization,
+    limits_location,
     missing_location_part,
-    speaks_of_location,
 )
 from app.interview.faults import Fault, find_faults, severity, unsayable
 from app.interview.messages import (
@@ -65,7 +65,7 @@ from app.interview.state import (
     TurnDecision,
 )
 from app.interview.trend import trend_scores
-from app.llm.client import LLMClient, LLMError
+from app.llm.client import FakeScriptError, LLMClient, LLMError
 from app.matching.quotes import find_quote_span, has_content
 
 log = logging.getLogger(__name__)
@@ -88,8 +88,15 @@ MAX_DEPTH_ANSWERS = 10
 GENERAL_ANSWERS = 3  # about the person, once no role is left; then the close
 
 _DENIES = re.compile(
-    r"\b(?:no|not|never|nope|none|neither|nothing|without|hardly|barely|cannot|away from)\b"
+    r"\b(?:no|not|never|nope|none|neither|nothing|hardly|barely|cannot|away from)\b"
     r"|n['\u2019]t\b",
+    re.IGNORECASE,
+)
+_AWAY = re.compile(r"\baway from\b", re.IGNORECASE)
+# "No problem, I have run Kubernetes", "with no downtime", "not just", "I don't mind".
+_NO_DENIAL = re.compile(
+    r"\bno (?:problems?|worries|doubt|issues?|trouble|downtime|matter|big deal|data loss)\b"
+    r"|\bnot (?:just|only|a problem|bad)\b|n['\u2019]t (?:just|only|mind|wait)\b",
     re.IGNORECASE,
 )
 # In the names of most must-haves, so a shared one says nothing. First letters, as compared.
@@ -98,8 +105,16 @@ _CLAUSE_END = re.compile(r"[,;:.!?]+|\b(?:but|and|so|because|though)\b", re.IGNO
 _ADDRESS = re.compile(r"[^@\s,;<>]+@[^@\s,;<>]+\.[A-Za-z]{2,}")
 
 
+# What a drop rests on: a must-have by its index on the card, or one of these.
+Denied = Literal["location", "field"] | int
+
+
 def _utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+def _denies(text: str) -> bool:
+    return bool(_DENIES.search(_NO_DENIAL.sub(" ", text)))
 
 
 def _is_short(text: str) -> bool:
@@ -124,7 +139,7 @@ class InterviewEngine:
         interview_id: UUID | None = None,
         clock: Callable[[], datetime] = _utc_now,
     ) -> None:
-        if not roles:
+        if not roles and state is None:
             raise ValueError("an interview needs at least one role")
         self._llm = llm
         self._embedder = embedder
@@ -142,7 +157,7 @@ class InterviewEngine:
             state = InterviewState(
                 started_at=now, last_active_at=now, roles_in_play=ids, role_ids=ids
             )
-        self.state = state
+        self.state = self._known(state, set(ids))
         self.trend = self._trend(self._chunk_vecs)
         self.answer_vec: list[float] | None = None
 
@@ -158,43 +173,80 @@ class InterviewEngine:
         return Turn(text=text, phase=self.state.phase, done=False)
 
     async def respond(self, candidate_text: str) -> Turn:
-        """Take one answer and return the next thing to say. Provider failures never escape."""
+        """Take one answer and return the next thing to say. Neither a provider's failure nor an
+        error in our own code escapes: the answer is kept, and a neutral line keeps the call going.
+        When it fails time after time, which a saved state can cause, the call ends politely."""
         if self.state.phase == "done":
             raise InterviewFinishedError("this interview is already finished")
         await self._embed(candidate_text)
 
-        self._count_turn()
-        next_state = self.state.model_copy(deep=True)
-        next_state.phase = self._next_phase()
-        short_note = self._short_note(candidate_text, next_state.phase)
-
+        # What the fallback goes by if even the next phase cannot be worked out.
+        phase: Phase = "done" if self.state.phase == "close" else self.state.phase
         try:
-            decision = await self._decide(candidate_text, next_state, short_note)
+            self._count_turn()
+            phase = self._next_phase()
+            text = await self._reply(candidate_text, phase)
         except LLMError as err:
             log.warning("interview turn fell back: %s", err)
-            text = self._fall_back(next_state.phase)
-        else:
-            text, as_written = self._spoken(
-                decision.reply, next_state, self._auth_settled(decision)
-            )
-            if not as_written:  # its question was replaced by a neutral, open one
-                decision.open_question, decision.must_haves_asked = True, []
-            next_state.followed_up = as_written and short_note == "follow_up"
-            next_state.failures = 0
-            if next_state.phase == "narrowing":
-                next_state.narrowing_turns += 1
-            if self._wants_roles(candidate_text, next_state.phase) and explains_roles(text):
-                next_state.roles_explained = True
-            self._apply(decision, next_state, candidate_text)
-            if is_closing(text) and self._may_close(next_state):
-                next_state.phase = "close"  # the model got there first: do not close twice
-            self.state = next_state
+            text = self._fall_back(phase)
+        except FakeScriptError:  # only test doubles raise it: a wrong script must show
+            raise
+        except Exception:
+            log.exception("interview turn fell back: an error in our own code")
+            text = self._fall_back(phase)
 
         self.history += [
             Line(speaker="candidate", text=candidate_text),
             Line(speaker="interviewer", text=text),
         ]
         return Turn(text=text, phase=self.state.phase, done=self.state.phase == "done")
+
+    async def _reply(self, candidate_text: str, phase: Phase) -> str:
+        """The next line. The state changes only once everything has worked."""
+        if not self._roles:  # every row is gone: there is nothing left to ask about
+            phase = "done" if self.state.phase == "close" else "close"
+            self.state = self.state.model_copy(update={"phase": phase})
+            return FALLBACK_GOODBYE if phase == "done" else FALLBACK_CLOSE
+        next_state = self.state.model_copy(deep=True)
+        next_state.phase = phase
+        short_note = self._short_note(candidate_text, next_state)
+        decision = await self._decide(candidate_text, next_state, short_note)
+        text, as_written = self._spoken(decision.reply, next_state, self._auth_settled(decision))
+        if not as_written:  # its question was replaced by a neutral, open one
+            decision.open_question, decision.must_haves_asked = True, []
+        next_state.followed_up = as_written and short_note == "follow_up"
+        next_state.failures = 0
+        if next_state.phase == "narrowing":
+            next_state.narrowing_turns += 1
+        if self._wants_roles(candidate_text, next_state.phase) and explains_roles(text):
+            next_state.roles_explained = True
+        own_work = self._own_work(next_state)
+        self._apply(decision, next_state, candidate_text)
+        next_state.unnamed = (
+            as_written
+            and not own_work
+            and next_state.phase in ("narrowing", "depth")
+            and not decision.must_haves_asked
+            and bool(next_state.roles_in_play)
+        )
+        if is_closing(text) and self._may_close(next_state):
+            next_state.phase = "close"  # the model got there first: do not close twice
+        self.state = next_state
+        return text
+
+    @staticmethod
+    def _known(s: InterviewState, ids: set[UUID]) -> InterviewState:
+        """The state without roles whose row is gone since it was saved."""
+        if ids.issuperset(s.role_ids):
+            return s
+        log.warning("%d roles of a saved interview are gone", len(set(s.role_ids) - ids))
+        known = {str(rid) for rid in ids}
+        lists = ("role_ids", "roles_in_play", "held_roles", "restored_roles", "off_place")
+        keys = ("must_haves_asked", "last_asked", "closed")
+        kept: dict = {f: [rid for rid in getattr(s, f) if rid in ids] for f in lists}
+        kept |= {f: [k for k in getattr(s, f) if k.split(":")[0] in known] for f in keys}
+        kept["answered"] = {k: t for k, t in s.answered.items() if k.split(":")[0] in known}
+        return s.model_copy(update=kept)
 
     # --- trend ---
 
@@ -223,8 +275,13 @@ class InterviewEngine:
         """The roles that depth is about: the closest, and any that a correction brought back."""
         back = [rid for rid in s.restored_roles if rid in s.roles_in_play]
         others = self._closest(s, [rid for rid in s.roles_in_play if rid not in back])
-        askable = self._askable(s)
-        others.sort(key=lambda rid: str(rid) not in askable)  # those with nothing to ask go last
+        # First to go are those that conflict with the place or setup they want, other than the
+        # closest, then those whose work was denied.
+        closest = others[:1]
+        others.sort(
+            key=lambda rid: (rid in s.off_place and rid not in closest,
+                             self._done_with(s, str(rid), closest=rid in closest))
+        )  # fmt: skip
         return self._closest(s, [*others[:DEPTH_ROLES], *back])
 
     # --- decisions made in code, before the model speaks ---
@@ -245,7 +302,8 @@ class InterviewEngine:
                 "active_seconds": self.state.active_seconds + min(max(gap, 0.0), MAX_EXCHANGE_S),
                 "last_active_at": now,
                 "depth_answers": s.depth_answers + (s.phase == "depth"),
-                "general_answers": s.general_answers + (not s.roles_in_play),
+                "general_answers": s.general_answers
+                + (not s.roles_in_play and s.phase != "opening"),
             }
         )
 
@@ -269,15 +327,37 @@ class InterviewEngine:
         return {int(index) for rid, index in keys if rid == role_id}
 
     def _askable(self, s: InterviewState) -> set[str]:
-        """Ids of the roles that questions may be about: those in play, except that another than
-        the closest is done with once its main must-have, the first on the card, or two of its
-        must-haves were denied."""
-        out = {str(rid) for rid in self._closest(s, s.roles_in_play)[:1]}
-        for rid in map(str, s.roles_in_play):
-            denied = self._told(s, rid, has_done=False)
-            if 0 not in denied and len(denied) < 2:
+        """Ids of the roles that questions may be about, of those in play. The main must-have is the
+        first on the card.
+
+        - The closest role, until its main must-have is denied and nothing of it was shown.
+        - Another role, until its main must-have or two of its must-haves are denied. In depth also
+          only if something of it was shown: the rest stays unknown, for the recruiter to confirm.
+        """
+        out = set()
+        for n, rid in enumerate(map(str, self._closest(s, s.roles_in_play))):
+            unseen = s.phase == "depth" and n > 0 and not self._told(s, rid, has_done=True)
+            if not unseen and not self._done_with(s, rid, closest=n == 0):
                 out.add(rid)
         return out
+
+    def _done_with(self, s: InterviewState, rid: str, *, closest: bool) -> bool:
+        denied = self._told(s, rid, has_done=False)
+        if closest:
+            return 0 in denied and not self._told(s, rid, has_done=True)
+        return 0 in denied or len(denied) > 1
+
+    def _own_work(self, s: InterviewState) -> bool:
+        """Whether this turn is about the candidate's own work: when the last question was for other
+        roles than the closest, or did not say for which, so that two of those never follow each
+        other, and when there is no open must-have left to ask about."""
+        if s.phase not in ("narrowing", "depth") or not s.roles_in_play:
+            return False
+        closest = str(self._closest(s, s.roles_in_play)[0])
+        asked = {key.split(":")[0] for key in s.last_asked}
+        if s.unnamed:  # it may well have been for another role
+            return True
+        return bool(asked and closest not in asked) or not self._open(s)
 
     def _open(self, s: InterviewState) -> str:
         """The must-haves of those roles that are still open, as the model is told them."""
@@ -309,9 +389,11 @@ class InterviewEngine:
         return key not in s.must_haves_asked and key not in s.answered
 
     def _may_close(self, s: InterviewState) -> bool:
-        """Whether depth may end when the model thinks so: not while the closest role has a
-        must-have that was never asked about."""
-        if s.phase != "depth" or not self._all_asked(s, self._closest(s, s.roles_in_play)[:1]):
+        """Whether depth may end when the model says that it is ready: after four depth answers,
+        with every must-have of the closest role asked about, or that role done with."""
+        closest = self._closest(s, s.roles_in_play)[:1]
+        finished = not closest or str(closest[0]) not in self._askable(s)
+        if s.phase != "depth" or not (finished or self._all_asked(s, closest)):
             return False
         return s.depth_answers >= MIN_DEPTH_ANSWERS
 
@@ -321,25 +403,28 @@ class InterviewEngine:
             return "done"
         if s.turn_count >= MAX_TURNS or not self._seconds_left():
             return "close"
-        if not s.roles_in_play:
+        if not s.roles_in_play and not (s.phase == "opening" and self._opening_goes_on()):
             return "close" if s.general_answers >= GENERAL_ANSWERS else "depth"
         if s.phase == "depth":
             finished = s.depth_answers >= MIN_DEPTH_ANSWERS and not self._open(s)
             over = s.depth_answers >= MAX_DEPTH_ANSWERS or finished
             return "close" if over or (s.ready_to_close and self._may_close(s)) else "depth"
-        # Turns count from the start, so this is how many answers the opening has had.
-        if s.phase == "opening" and self._topics_left() and s.turn_count < MAX_OPENING_TURNS:
+        if s.phase == "opening" and self._opening_goes_on():
             return "opening"
         if len(self._askable(s)) > DEPTH_ROLES and s.narrowing_turns < MAX_NARROWING_TURNS:
             return "narrowing"
         return "depth"
 
-    def _short_note(self, text: str, phase: Phase) -> str | None:
-        if phase in ("close", "done"):
+    def _opening_goes_on(self) -> bool:
+        # Turns count from the start, so this is how many answers the opening has had.
+        return bool(self._topics_left()) and self.state.turn_count < MAX_OPENING_TURNS
+
+    def _short_note(self, text: str, s: InterviewState) -> str | None:
+        if s.phase in ("close", "done"):
             return None
         if self.state.phase in ("narrowing", "depth") and cannot_say_more(text):
             return "leave_it"
-        if not _is_short(text):
+        if not _is_short(text) or self._own_work(s):  # their own work is another subject
             return None
         if self.state.followed_up:
             return "move_on"
@@ -417,6 +502,8 @@ class InterviewEngine:
             auth_settled=self._auth_settled(d),
             askable=self._askable(after),
             open_must_haves=self._open(after),
+            own_work=self._own_work(state),
+            closest={str(rid) for rid in self._closest(after, after.roles_in_play)[:1]},
         )
 
     async def _ask(
@@ -437,6 +524,7 @@ class InterviewEngine:
                 open_must_haves=self._open(state),
                 askable=self._askable(state),
                 auth_questions=self._auth_questions(),
+                own_work=self._own_work(state),
                 explain_roles=self._wants_roles(text, state.phase),
                 topics_left=self._topics_left(),
                 short_note=short_note,
@@ -566,7 +654,7 @@ class InterviewEngine:
         drop = self._ruled_out(state, d, said)
         state.roles_in_play = self._still_in_play(state, drop)
         if state.phase == "opening":
-            named = {str(r) for r in state.held_roles} | drop
+            named = {str(r) for r in state.held_roles} | set(drop)
             state.held_roles = [r for r in state.roles_in_play if str(r) in named]
         elif before:  # the model has been reminded of them and has decided
             state.held_roles = []
@@ -598,19 +686,22 @@ class InterviewEngine:
                     x for x in state.role_ids if x in state.roles_in_play or x == rid
                 ]
                 state.restored_roles.append(rid)
+            state.off_place = [x for x in state.off_place if str(x) != r.role]
             # What spoke against it is taken back too. What was asked stays asked.
             denied = [f"{r.role}:{i}" for i in self._told(state, r.role, has_done=False)]
             for key in denied:
                 del state.answered[key]
 
-    def _ruled_out(self, state: InterviewState, d: TurnDecision, said: list[str]) -> set[str]:
-        """The roles to drop, each for what the candidate's own words deny. The closest role goes
-        only for its place, setup or main work, and not while they have shown more of its
-        must-haves than they denied."""
+    def _ruled_out(
+        self, state: InterviewState, d: TurnDecision, said: list[str]
+    ) -> dict[str, Denied]:
+        """The roles to drop, each with what the candidate's own words deny. The closest role goes
+        only for its place, setup or main work, or when they have done no such work at all, and not
+        while they have shown more of its must-haves than they denied."""
         closest = {str(rid) for rid in self._closest(state, state.roles_in_play)[:1]}
         in_play = {str(rid) for rid in state.roles_in_play}
         back = {r.role for r in d.restore_roles}
-        out = set()
+        out: dict[str, Denied] = {}
         for drop in d.drop_roles:
             if drop.role not in in_play or drop.role in back:
                 continue
@@ -622,27 +713,37 @@ class InterviewEngine:
                 key = f"{drop.role}:{denied}"
                 note = remove_protected(drop.words)
                 state.answered.setdefault(key, Told(note=note, has_done=False))
+            elif denied == "location":
+                (rid,) = (x for x in state.roles_in_play if str(x) == drop.role)
+                state.off_place = [*(x for x in state.off_place if x != rid), rid]
             if drop.role in closest:
                 shown = len(self._told(state, drop.role, has_done=True))
                 if shown > len(self._told(state, drop.role, has_done=False)):
                     continue
-                if denied not in ("location", 0):
+                if denied not in ("location", "field", 0):
                     continue  # one gap: not its place, its setup or its main work
-            out.add(drop.role)
+            out[drop.role] = denied
         return out
 
     def _denied(
         self, drop: DropRole, state: InterviewState, said: list[str]
-    ) -> Literal["location"] | int | None:
-        """What the words really speak against: the place or setup, or a must-have by its index.
-        None when they are not the candidate's, or do not deny anything of the kind."""
+    ) -> Denied | None:
+        """What the words really speak against: the place or setup, data, software and AI work as a
+        whole, or a must-have by its index. None when they are not the candidate's, or do not deny
+        anything of the kind."""
         clause = self._clause(drop.words, said)
         if clause is None:
             return None
         if drop.denies in ("place", "setup"):
-            return "location" if speaks_of_location(clause) else None
+            limits = limits_location(_NO_DENIAL.sub(" ", clause))
+            return "location" if limits else None
+        if drop.denies == "field":
+            shown = any(t.has_done for t in state.answered.values())
+            # "I want to get away from shift work" is a wish, not a word on what they have done.
+            real = has_content(drop.words, []) and _denies(_AWAY.sub(" ", clause))
+            return "field" if real and not shown else None
         rid, _, index = self._must_haves.get(drop.denies, "").partition(":")
-        if rid != drop.role or not _DENIES.search(clause):
+        if rid != drop.role or not _denies(clause):
             return None
         if int(index) in self._told(state, rid, has_done=True):
             return None
@@ -653,7 +754,7 @@ class InterviewEngine:
         """The clause of a candidate's answer that holds the words, the latest one first. A bare
         "no" only says something about the latest question."""
         bare = not has_content(words, [])
-        if bare and not _DENIES.search(words):
+        if bare and not _denies(words):
             return None
         for text in said[-1:] if bare else reversed(said):
             if span := find_quote_span(words, text):
@@ -674,16 +775,19 @@ class InterviewEngine:
         names = content_words(" ".join([must.label, *must.recognize_by])) - _SAY_LITTLE
         return bool(content_words(drop.words) & names)
 
-    def _still_in_play(self, state: InterviewState, drop: set[str]) -> list[UUID]:
+    def _still_in_play(self, state: InterviewState, drop: dict[str, Denied]) -> list[UUID]:
         """The roles left after the drops. `state.phase` is the part this reply belongs to."""
         in_play = state.roles_in_play
         if state.phase in ("close", "done"):  # nothing more is asked about a role
             return in_play
         kept = [rid for rid in in_play if str(rid) not in drop]
         # One early wish, such as remote work, can speak against most roles before the work itself
-        # has come up. So the opening keeps enough roles to talk about.
+        # has come up. So the opening keeps enough roles to talk about, except for someone who has
+        # done no such work at all.
         if state.phase == "opening" and len(kept) < DEPTH_ROLES:
-            others = self._closest(state, [rid for rid in in_play if rid not in kept])
+            others = self._closest(
+                state, [rid for rid in in_play if drop.get(str(rid), "field") != "field"]
+            )
             kept += others[: DEPTH_ROLES - len(kept)]
             return [rid for rid in in_play if rid in kept]
         # Cut after the latest answer has ruled roles out, so those do not take a place.

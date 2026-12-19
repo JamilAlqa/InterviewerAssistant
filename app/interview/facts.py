@@ -10,16 +10,30 @@ AUTH_ANSWERED = "answered, see the conversation"
 
 # About the person: "authorized changes", "an executive sponsor" and "an authorization service"
 # are about their work.
+_NOT_AT_WORK = (
+    r"(?! (?:from|by|for) (?:(?:the|your|our|that|this|a|an|one) )?(?:\w+ )?(?:team|vp|director|"
+    r"leaders\w*|exec\w*|management|project|initiative|board|cto|ceo)\b)"
+)
 _PERSONAL = (
     r"\bauthori[sz]ed to work\b(?! (?:on|with)\b)"
     r"|\b(?:eligible|allowed|able) to work in the (?:us|united)\b|\blegally work\b"
-    r"|(?<!executive )\bsponsorship\b|\bsponsor (?:you|your|a visa)\b"
-    r"|\bwork (?:authori[sz]ation|permit)\b|\bright to work\b|\bneed(?:s|ing)? a (?:work )?visa\b"
+    # Sponsorship of the person, not won from a leadership team for a project.
+    r"|\bvisa sponsorship\b|\b(?:needs?|needing|needed|requir\w+|without|about|no) "
+    r"(?:\w+ ){0,3}(?<!executive )sponsorship\b" + _NOT_AT_WORK
+    + r"|(?<!executive )\bsponsorship (?:is|isn't|to work|now|later|needed|required|status)\b"
+    r"|\bsponsor (?:you|your|a visa)\b"
+    r"|\bwork (?:authori[sz]ation|permit)\b|\bauthori[sz]ation to work\b"
+    r"|\bright to work\b|\bneed(?:s|ing)? a (?:work )?visa\b"
 )
 _ABOUT_YOU = re.compile(_PERSONAL, re.IGNORECASE)
 _YOU = re.compile(r"\byou(?:r|'\w+)?\b", re.IGNORECASE)
 _SENTENCE = re.compile(r"[^.!?]+[.!?]*")
-_TOLD_TO = re.compile(r"\b(?:tell me|let me know|confirm)\b", re.IGNORECASE)
+# Asking without a question mark: "I'm asking whether you're authorized to work in the US."
+_TOLD_TO = re.compile(
+    r"\b(?:tell me|let me know|confirm|whether you|my question (?:is|was))\b"
+    r"|\b(?:asking|(?:need|want|like|have) to (?:know|ask|check|hear)|wondering) (?:if|about)\b",
+    re.IGNORECASE,
+)
 
 
 def asks_about_authorization(line: str | None) -> bool:
@@ -73,6 +87,21 @@ def missing_location_part(fact: str) -> Literal["place", "setup"] | None:
     return None if named or _PLACE.search(fact) else "place"
 
 
-def speaks_of_location(text: str) -> bool:
-    """Whether the words are about a place or a setup at all."""
-    return any(p.search(text) for p in (_SETUP, _PLACE, _MOVES))
+_LIMITS = re.compile(
+    r"\b(?:only|not|no|never|cannot|must|needs?|require\w*|ha(?:ve|s|d) to|strictly|fully|unless|"
+    r"as long as|away from|ruled? out|100%)\b|n['\u2019]t\b",
+    re.IGNORECASE,
+)
+_NO_LIMIT = re.compile(
+    r"\bno (?:\w+ )?preference\b|\bnot (?:opposed|against|fussy|picky)\b|\bwhatever\b"
+    r"|\b(?:open|happy|fine|flexible|okay|ok|willing|able)\b(?=.*\b(?:fully|have to|needs?)\b)",
+    re.IGNORECASE,
+)
+
+
+def limits_location(text: str) -> bool:
+    """Whether the words set a limit on the place or the setup: "remote only", "I won't relocate".
+    "I'm open to hybrid" and "I'm happy to travel a lot" set none."""
+    if not any(p.search(text) for p in (_SETUP, _PLACE, _MOVES)):
+        return False
+    return bool(_LIMITS.search(_NO_LIMIT.sub(" ", text)))

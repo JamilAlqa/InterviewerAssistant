@@ -15,6 +15,7 @@ from app.interview.state import (
     InterviewFinishedError,
     InterviewState,
     Line,
+    Told,
 )
 from app.llm.client import FakeLLM, LLMError, LLMRefused
 from tests.unit.interview_helpers import (
@@ -58,8 +59,21 @@ def views(n=5, **kw):
     ]  # fmt: skip
 
 
-def make(script, roles=None, state=None, prof=None, clock=None, embedder=None, **kw):
-    llm = FakeLLM(vary(script))
+class SameAgainLLM(FakeLLM):
+    """Most scripts leave must_haves_asked empty, as it is not what they test. Asked only for that
+    label, this writes the same draft again, which is then said; the call is not recorded."""
+
+    async def parse(self, **kw):
+        told = kw["messages"][-1]["content"].splitlines()[-1]
+        if told.startswith("Your draft") and '" must_haves_asked is empty.' in told:
+            return self.draft
+        self.draft = await super().parse(**kw)
+        return self.draft
+
+
+def make(script, roles=None, state=None, prof=None, clock=None, embedder=None, need_labels=False,
+         **kw):  # fmt: skip
+    llm = (FakeLLM if need_labels else SameAgainLLM)(vary(script))
     eng = InterviewEngine(
         llm, embedder or FakeEmbedder(), roles or views(), prof or profile(), state,
         clock=clock or Clock(), **kw,
@@ -274,6 +288,8 @@ async def test_depth_closes_when_model_is_ready():
     eng, llm = make([decision(ready_to_close=True), decision("Here is what I heard.")],
                     state=state_in("depth", 2, depth_answers=3, must_haves_asked=asked_all()),
                     roles=views(2), embedder=AxisEmbedder(0))  # fmt: skip
+    eng.state.answered[f"{role_ids(2)[1]}:0"] = Told(note="", has_done=True)  # still to ask about
+    eng.state.answered |= {k: Told(note="", has_done=True) for k in asked_all()}
     assert (await eng.respond("a full answer here")).phase == "depth"
     turn = await eng.respond("a full answer here")
     assert (turn.phase, turn.done) == ("close", False)
@@ -572,7 +588,8 @@ async def test_messages_start_with_user_and_end_with_operator_note():
 
 
 async def test_narrowing_note_lists_what_each_role_needs_and_was_not_asked():
-    eng, llm = make([decision(must_haves_asked=["M1"]), decision()], state=state_in("narrowing"))
+    eng, llm = make([decision(must_haves_asked=["M1"]), decision()], state=state_in("narrowing"),
+                    embedder=BrokenEmbedder(), chunk_vecs=[unit(0)])  # fmt: skip
     await eng.respond("a full answer here")
     assert "M1 Role0 skill 0" in note(llm) and "M13 Role4 skill 0" in note(llm)
     await eng.respond("a full answer here")

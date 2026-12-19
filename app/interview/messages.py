@@ -26,6 +26,11 @@ SHORT_NOTES = {
         "The last answer was short again after a follow-up. Move on to something else without "
         "remarking on it."
     ),
+    "leave_it_own": (
+        "The candidate has said that they cannot say more about that. Leave it, put its must-have "
+        "in nothing_more_on, and go to another piece of work. Ask something that they can answer "
+        "without looking anything up, such as what their own part in it was."
+    ),
     "leave_it": (
         "The candidate has said that they cannot say more about that. Leave it, put its must-have "
         "in nothing_more_on, and ask about a different must-have, in a different area of work."
@@ -39,10 +44,23 @@ _MISSING = {
 
 DROP_FIRST = (
     "First look at the latest answer: if it says that they do not do the main work of a role, or "
-    "do not want it, put that role in drop_roles now with their words, and ask about something "
-    "another role needs. One missing skill does not rule a role out. If their whole field is a "
-    "different one and they have done no data, software or AI work, put every role in drop_roles "
-    "now and ask about the person instead."
+    "do not want it, put that role in drop_roles now with their words. One missing skill does not "
+    "rule a role out. If they say that they have done no data, software or AI work at all, put "
+    'every role in drop_roles now, denies "field" for each, and ask about the person instead.'
+)
+ASK_ANOTHER = "After a role is dropped, ask about something another role needs."
+OWN_WORK = (
+    "This question is about their own work, not about what a role needs. Ask for one new concrete "
+    "detail of work they have already told you about, or of a job in their resume: what they did "
+    "in it themselves, how it worked, why it was done that way, who used it, what changed after "
+    "it. Keep it broad enough to answer from memory: not the one hardest case, error or question. "
+    "Ask \"what\" or \"how\", never whether they have done something else. Leave the other "
+    "must-haves for later, whatever the instructions say about this part of the call. "
+    "must_haves_asked stays empty, unless the detail shows a must-have of the role that is closest."
+)
+OTHER_WORK = (
+    "Your last question was about their own work too. Take another piece of work now, or another "
+    "job, that you have not asked about."
 )
 
 # Openers that carry nothing. One now and then is natural, one before every question is a tic.
@@ -171,11 +189,15 @@ def _operator_note(
     open_must_haves: str,
     askable: set[str],
     auth_questions: int,
+    own_work: bool,
     explain_roles: bool = False,
     correction: str = "",
 ) -> str:
     no_role = state.phase in ("narrowing", "depth") and not state.roles_in_play
-    lines = [f"Phase: {state.phase}", PHASE_NOTES["no_role" if no_role else state.phase]]
+    about = PHASE_NOTES["no_role" if no_role else state.phase]
+    lines = [f"Phase: {state.phase}", OWN_WORK if own_work else about]
+    if own_work and not state.last_asked and not state.unnamed:
+        lines.append(OTHER_WORK)
     if state.phase == "opening":
         place = state.facts.get("location_work_model")
         missing = missing_location_part(place) if place else None
@@ -198,7 +220,7 @@ def _operator_note(
             "If they do not know, have nothing to add, or did not answer a topic a second time, "
             "put it in topics_declined and do not ask again."
         )
-    if state.phase in ("opening", "narrowing", "depth") and not no_role:
+    if state.phase in ("opening", "narrowing", "depth") and state.roles_in_play:
         lines.append("Roles in play, with how close the conversation is to each (a hint only):")
         by_id = {r.id: r for r in roles}
         not_asked: dict[str, list[str]] = {str(rid): [] for rid in state.roles_in_play}
@@ -211,18 +233,23 @@ def _operator_note(
         for rid in state.roles_in_play:
             title = scrub_hidden(by_id[rid].card.title, roles)
             line = f"- {rid} {title}: {trend[rid]:.2f}"
-            if str(rid) not in askable:
+            if own_work:
+                pass
+            elif str(rid) not in askable:
                 line += ". No more questions for this one"
             elif state.phase != "opening":
                 line += f". Not asked about yet: {', '.join(not_asked[str(rid)]) or 'none'}"
             lines.append(line)
-        lines.append(
-            f"Open must-haves: {open_must_haves}. Questions about their work go to these only."
-            if open_must_haves
-            else "Open must-haves: none. Ask for one more concrete detail of work they have done."
-        )
+        if not own_work:
+            lines.append(
+                f"Open must-haves: {open_must_haves}. Questions about their work go to these only, "
+                "with the label in must_haves_asked."
+                if open_must_haves
+                else "Open must-haves: none. Ask for one more concrete detail of work they have "
+                "done."
+            )
     labels = [label for label, key in must_have_keys(roles).items() if key in state.last_asked]
-    if labels and state.phase not in ("close", "done") and not no_role:
+    if labels and state.phase not in ("close", "done") and state.roles_in_play:
         names = []
         for label in labels:
             rid, index = must_have_keys(roles)[label].split(":")
@@ -233,18 +260,20 @@ def _operator_note(
             "an example, or says no, put it under that same label in answered."
         )
     if state.phase in ("narrowing", "depth") and not no_role:
-        lines.append(DROP_FIRST)
+        lines.append(DROP_FIRST if own_work else f"{DROP_FIRST} {ASK_ANOTHER}")
         if held := [by_id[r].card.title for r in state.held_roles if r in state.roles_in_play]:
             lines.append(
                 f"Seemed to be ruled out earlier: {scrub_hidden(', '.join(held), roles)}. Drop "
                 "each one whose main work they do not do. Keep one that was only a matter of place "
                 "or setup."
             )
-        if state.phase == "depth" and focus and not_asked[str(focus[0])]:
+        if state.phase == "depth" and focus and not own_work and (
+            first := not_asked[str(focus[0])] if str(focus[0]) in askable else []
+        ):
             closest = scrub_hidden(by_id[focus[0]].card.title, roles)
             lines.append(
                 f"{closest} is the closest so far. Ask about its must-haves first: "
-                f"{', '.join(not_asked[str(focus[0])])}."
+                f"{', '.join(first)}."
             )
     if state.phase in ("opening", "narrowing", "depth"):
         if out := [r.card.title for r in roles if r.id not in state.roles_in_play]:
@@ -254,11 +283,13 @@ def _operator_note(
             )
     if state.phase == "depth" and len(state.roles_in_play) > len(focus):
         titles = ", ".join(scrub_hidden(by_id[rid].card.title, roles) for rid in focus)
-        lines.append(f"Ask about one of: {titles}. List in drop_roles any role now ruled out.")
+        ask = "" if own_work else f"Ask about one of: {titles}. "
+        lines.append(f"{ask}List in drop_roles any role now ruled out.")
     if explain_roles:
         lines.append(EXPLAIN_ROLES)
     if short_note:
-        lines.append(SHORT_NOTES[short_note])
+        leave_it = own_work and short_note == "leave_it"
+        lines.append(SHORT_NOTES["leave_it_own" if leave_it else short_note])
     if state.phase not in ("close", "done"):
         lines.append(
             "If they asked you something, answer that first in one sentence. Otherwise go straight "

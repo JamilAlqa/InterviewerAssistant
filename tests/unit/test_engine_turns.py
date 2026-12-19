@@ -317,7 +317,8 @@ async def test_digging_into_what_they_cannot_say_is_written_again():
     eng, llm = make([decision(must_haves_asked=["M2"]),
                      decision("Which one changed most?", must_haves_asked=["M2"]),
                      decision("Who read the reports?", must_haves_asked=["M3"])],
-                    state=state_in("depth", 2), roles=views(2))  # fmt: skip
+                    state=state_in("depth", 2), roles=views(2),
+                    embedder=AxisEmbedder(0))  # fmt: skip
     await eng.respond(LONG)
     turn = await eng.respond("I don't have the details of one in front of me.")
     assert turn.text == "Who read the reports?"
@@ -327,6 +328,7 @@ async def test_digging_into_what_they_cannot_say_is_written_again():
 async def test_a_follow_up_on_a_real_answer_stays():
     eng, llm = make([decision(must_haves_asked=["M2"]),
                      decision("Which one changed most?", must_haves_asked=["M2"])],
-                    state=state_in("depth", 2), roles=views(2))  # fmt: skip
+                    state=state_in("depth", 2), roles=views(2),
+                    embedder=AxisEmbedder(0))  # fmt: skip
     await eng.respond(LONG)
     assert (await eng.respond(LONG)).text == "Which one changed most?"

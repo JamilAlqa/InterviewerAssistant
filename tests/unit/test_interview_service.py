@@ -490,3 +490,60 @@ async def test_changes_made_during_the_model_call_are_not_overwritten(committed_
     async with committed_db() as db:
         now = await db.get(Candidate, cand.id)
         assert (now.stage, now.email) == ("reviewed", "dana@typed.test")
+
+
+# --- errors in our own code ---
+
+
+async def test_the_answer_is_saved_when_our_own_code_fails(session, monkeypatch):
+    cand, _ = await seed(session)
+    interview, _ = await start_interview(session, cand.id, FakeEmbedder())
+    real = service.InterviewEngine._apply
+
+    def broken(*a, **kw):
+        raise KeyError("boom")
+
+    monkeypatch.setattr(service.InterviewEngine, "_apply", broken)
+    llm = FakeLLM([decision("Who used it?"), decision("Who read it?")])
+    turn = await run_turn(interview.id, "I ran it all", db=session, llm=llm,
+                          embedder=FakeEmbedder())  # fmt: skip
+    assert turn.text == FALLBACKS[0]
+    monkeypatch.setattr(service.InterviewEngine, "_apply", real)
+    turn = await run_turn(interview.id, "And more", db=session, llm=llm, embedder=FakeEmbedder())
+    assert turn.text == "Who read it?"
+    rows = await turns_of(session, interview.id)
+    assert [r.text for r in rows if r.speaker == "candidate"] == ["I ran it all", "And more"]
+
+
+async def test_an_interview_goes_on_without_a_role_whose_row_is_gone(session):
+    cand, roles = await seed(session, n_roles=3)
+    interview, _ = await start_interview(session, cand.id, FakeEmbedder())
+    ghost = uuid.uuid4()
+    await set_state(session, interview, role_ids=[ghost, roles[0].id],
+                    roles_in_play=[ghost, roles[0].id])  # fmt: skip
+    turn = await run_turn(interview.id, "I ran it", db=session, llm=FakeLLM([decision("Who?")]),
+                          embedder=FakeEmbedder())  # fmt: skip
+    assert turn.text == "Who?"
+    await session.refresh(interview)
+    assert InterviewState.model_validate(interview.state).role_ids == [roles[0].id]
+
+
+@pytest.mark.parametrize("broken", [False, True])
+async def test_an_interview_without_any_role_left_ends_politely(session, broken):
+    """Also when the saved state cannot be read at all: the answer is kept all the same."""
+    cand, _ = await seed(session)
+    interview, _ = await start_interview(session, cand.id, FakeEmbedder())
+    if broken:
+        interview.state = {"phase": "unknown"}
+        await session.commit()
+    else:
+        ghost = uuid.uuid4()
+        await set_state(session, interview, role_ids=[ghost], roles_in_play=[ghost])
+    phases = []
+    for _ in range(2):
+        turn = await run_turn(interview.id, "I ran it", db=session, llm=FakeLLM([]),
+                              embedder=FakeEmbedder())  # fmt: skip
+        phases.append(turn.phase)
+    await session.refresh(interview)
+    assert phases == ["close", "done"] and interview.status == "completed"
+    assert len(await turns_of(session, interview.id)) == 5

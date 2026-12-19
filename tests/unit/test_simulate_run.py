@@ -1,9 +1,15 @@
 """The throwaway database guard and the word embedder."""
 
+import logging
+
 import pytest
 
+from app.llm.client import FakeLLM, LLMError
 from app.simulate.database import SimulationRefused, check_not_dev, throwaway_url
 from app.simulate.embed import WordEmbedder
+from app.simulate.judge import GROUPS
+from app.simulate.plain_no import PlainNos, count_plain_nos
+from app.simulate.runner import engine_logged
 
 DEV = "postgresql+asyncpg://u:p@localhost:5432/interviewer"
 TEST = "postgresql+asyncpg://u:p@localhost:5432/interviewer_test"
@@ -59,3 +65,42 @@ def test_report_has_every_section_and_names_the_embedder():
     for part in ("embedder: word-based", "TRANSCRIPT", "MATCHES", "FLAGS", "AGAINST THE SHEET",
                  "RESULT", "cost:", "verify: Confirm: x"):  # fmt: skip
         assert part in text
+
+
+# --- the measure for rows of "have you ever" questions ---
+
+TALK = [
+    ("interviewer", "What do you do?"), ("candidate", "I build pipelines."),
+    ("interviewer", "Have you run clusters?"), ("candidate", "No, I have not."),
+    ("interviewer", "Have you managed people?"), ("candidate", "Never, sorry."),
+    ("interviewer", "What broke last week?"), ("candidate", "A late file."),
+    ("interviewer", "Any Terraform?"), ("candidate", "No."),
+]  # fmt: skip
+
+
+async def test_plain_nos_are_counted_with_the_longest_run():
+    llm = FakeLLM([PlainNos(numbers=[2, 3, 5, 9, 3])])  # 9 does not exist, 3 is there twice
+    nos = await count_plain_nos(TALK, llm)
+    assert (nos.count, nos.answers, nos.longest_run, nos.lines) == (3, 5, 2, [4, 6, 10])
+    call = llm.calls[0]
+    assert call["purpose"] in GROUPS and GROUPS[call["purpose"]] == "player"
+    assert "2. Question: Have you run clusters?" in call["messages"][0]["content"]
+
+
+async def test_a_failed_count_does_not_lose_the_run():
+    assert await count_plain_nos(TALK, FakeLLM([LLMError("x")])) is None
+
+
+def test_errors_in_our_own_code_are_shown_in_the_report():
+    """The engine keeps a call going after one, so a run would otherwise look clean."""
+    log = logging.getLogger("app.interview.engine")
+    with engine_logged() as seen:
+        log.warning("second try in depth (digging): used")
+        log.warning("interview turn fell back: no reply")
+        log.info("report")
+        try:
+            raise KeyError("by_id")
+        except KeyError:
+            log.exception("interview turn fell back: an error in our own code")
+    assert len(seen.retries) == 1
+    assert len(seen.fallbacks) == 2 and "KeyError" in seen.fallbacks[1]

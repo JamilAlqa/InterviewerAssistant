@@ -4,10 +4,12 @@ Unlike the role and candidate services, the functions here commit: each exchange
 as it happens, so an interview can always continue from the last one.
 """
 
+import logging
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Literal, get_args
 from uuid import UUID
 
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy import text as sql
 from sqlalchemy.exc import DBAPIError
@@ -32,12 +34,15 @@ from app.interview.state import (
     InterviewFinishedError,
     InterviewState,
     Line,
+    Phase,
     RoleView,
     Turn,
 )
 from app.interview.trend import trend_scores
 from app.llm.client import LLMClient
 from app.roles.schemas import RoleCard
+
+log = logging.getLogger(__name__)
 
 MAX_ROLES = 12
 MAX_ANSWER_CHARS = 4000
@@ -237,6 +242,22 @@ async def start_interview(
     return interview, turn
 
 
+def _saved_state(interview: Interview, last: TurnRow) -> InterviewState:
+    """The state to go on from. One that cannot be read would fail on every answer, so the interview
+    then ends politely: without roles the engine says goodbye. The transcript is the record."""
+    try:
+        return InterviewState.model_validate(interview.state)
+    except ValidationError as err:
+        # The message holds parts of the state, which can hold what the candidate said.
+        log.error("the state of interview %s cannot be read: %d errors", interview.id,
+                  err.error_count())  # fmt: skip
+        return InterviewState(
+            phase=last.phase if last.phase in get_args(Phase) else "opening",
+            started_at=interview.started_at, last_active_at=interview.started_at,
+            roles_in_play=[], role_ids=[],
+        )  # fmt: skip
+
+
 async def run_turn(
     interview_id: UUID,
     text: str,
@@ -268,13 +289,13 @@ async def run_turn(
 
     received = datetime.now(UTC)
     candidate = await db.get_one(Candidate, interview.candidate_id, populate_existing=True)
-    state = InterviewState.model_validate(interview.state)
     rows = (
         await db.scalars(
             select(TurnRow).where(TurnRow.interview_id == interview.id).order_by(TurnRow.n)
         )
     ).all()
     last = rows[-1]
+    state = _saved_state(interview, last)
     if last_seen_n is not None and last_seen_n != last.n:
         await db.rollback()
         raise StaleAnswerError("there is a newer question than the one this answers")

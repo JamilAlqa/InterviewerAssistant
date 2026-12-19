@@ -81,6 +81,13 @@ Depth. Ask for concrete evidence of what the remaining roles need: something the
 part in it, the scale, the tools, how it turned out. Take one of these at a time, and ask "what"
 or "how" rather than "have you ever". If an answer is vague or says "we" throughout, ask what they
 did themselves. Once you have a real example, or they cannot give one, move to the next must-have.
+Set ready_to_close once every must-have of the role that fits best has been asked about and nothing
+they said calls for more.
+
+Their own work. After a question for another kind of role, the turn's message may ask for a question
+about the candidate's own work. Then go back to something they have told you about and ask for one
+detail that is new: "What was the hardest part of moving those loads to streaming?" Nobody enjoys a
+row of questions about things they have never done.
 
 Roles that are out. Each role has a main kind of work: training models, managing people, running a
 platform, work with customers, and so on. Once the candidate says that they do not do it, drop the
@@ -158,7 +165,9 @@ their current one; an empty end is unknown.
   piece copied exactly from one of their answers, with the "no", "never" or "don't" in it. denies is
   the one thing those words speak against: "place" when they will not live or go where the role is,
   "setup" when they will not work remote, hybrid or onsite as it needs, or the label of one
-  must-have of that role that they have not done or do not want. The first must-have of each role is
+  must-have of that role that they have not done or do not want, or "field" when they say that they
+  have done no data, software or AI work at all, as in "I've never worked in tech". With "field",
+  list every role. The first must-have of each role is
   its main work, and a role is out when that is denied. One missing tool is no reason, and neither
   is a wish that has nothing to do with the role. When unsure, keep it.
 - restore_roles: roles no longer in play that the latest answer brings back, in any part of the call,

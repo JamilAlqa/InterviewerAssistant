@@ -195,6 +195,7 @@ GROUPS = {
     "scoring_answers": "scoring",
     "scoring_check": "scoring",
     "candidate_player": "player",
+    "plain_no": "player",
     "jd_ingest": "setup",
     "resume_parse": "setup",
 }

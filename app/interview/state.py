@@ -60,8 +60,10 @@ class InterviewState(BaseModel):
     general_answers: int = 0  # answers given since no role was left in play
     must_haves_asked: list[str] = []  # "<role id>:<index of the must-have on the card>"
     last_asked: list[str] = []  # those the last reply asked about
+    unnamed: bool = False  # it should have named one, and did not
     closed: list[str] = []  # no further question: had its follow-up, or they cannot say more
     answered: dict[str, Told] = {}  # must-haves the candidate has answered in full, same keys
+    off_place: list[UUID] = []  # they ruled out its place or setup: the first to go later on
     restored_roles: list[UUID] = []  # brought back after a correction; the depth cut spares them
     roles_explained: bool = False  # they asked what the roles are and were told
     ready_to_close: bool = False  # the model said so during depth
@@ -101,7 +103,9 @@ Label = Annotated[str, BeforeValidator(_bare_label)]
 class DropRole(BaseModel):
     role: str
     words: str  # the candidate's own, checked in code
-    denies: Label  # what the words speak against: "place", "setup" or a must-have label
+    # What the words speak against: "place", "setup", a must-have label, or "field" for someone who
+    # has done no data, software or AI work at all.
+    denies: Label
 
 
 class RestoreRole(BaseModel):

@@ -168,7 +168,26 @@ def plain_goodbye(text: str, name: str) -> bool:
     as a list of what they have not done, has words that do not belong here."""
     names = set(re.findall(r"[^\W\d_]+", name.lower()))
     words = re.findall(r"[^\W_]+(?:'[^\W_]+)?", text.lower().replace("\u2019", "'"))
-    return bool(words) and all(w in _GOODBYE or w in names for w in words)
+    known = bool(words) and all(w in _GOODBYE or w in names for w in words)
+    return known and not any(map(_promises, sentences(text.replace("\u2019", "'"))))
+
+
+# A recruiter reviews and follows up: that is all that happens next for certain.
+_PROMISE = re.compile(
+    r"\byou(?:'ll| will| were| are| have| has)\b|\b(?:we|i|they)(?:'ll| will)\b"
+    r"|\bwill (?!(?:now |also )?(?:review|follow)\b)|\bcall you\b|\bhear\b",
+    re.IGNORECASE,
+)
+_NEXT = re.compile(r"\b(?:recruiters?|follows?|touch)\b", re.IGNORECASE)
+_WHEN = re.compile(
+    r"\b(?:today|soon|now|week|weekend|day|evening|afternoon|morning|then)\b", re.IGNORECASE
+)
+
+
+def _promises(sentence: str) -> bool:
+    """Whether a sentence of the goodbye says how it will go for them, or when."""
+    rest = re.sub(r"\byour time today\b", " ", sentence, flags=re.IGNORECASE)
+    return bool(_PROMISE.search(rest) or (_NEXT.search(rest) and _WHEN.search(rest)))
 
 
 def content_words(text: str) -> set[str]:
