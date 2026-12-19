@@ -222,7 +222,7 @@ def _operator_note(
             else "Open must-haves: none. Ask for one more concrete detail of work they have done."
         )
     labels = [label for label, key in must_have_keys(roles).items() if key in state.last_asked]
-    if labels and state.phase not in ("close", "done"):
+    if labels and state.phase not in ("close", "done") and not no_role:
         names = []
         for label in labels:
             rid, index = must_have_keys(roles)[label].split(":")

@@ -153,6 +153,16 @@ async def test_drops_on_the_last_turns_are_ignored(phase):
     assert len(eng.state.roles_in_play) == 3
 
 
+async def test_the_last_role_can_go_on_the_turn_after_a_question_on_a_must_have():
+    """Round 7, off_profile: the note broke when the last question was about a role now out."""
+    eng, llm = make([decision(must_haves_asked=["M1"], drop_roles=drops(IDS[:1], "only remote")),
+                     decision()], state=state_in("depth", 1), roles=views(1))  # fmt: skip
+    await eng.respond("only remote")
+    assert eng.state.roles_in_play == []
+    await eng.respond(LONG)
+    assert "Your last question was about" not in note(llm)
+
+
 @pytest.mark.parametrize("phase", ["narrowing", "depth"])
 async def test_when_no_role_is_left_three_general_questions_then_the_close(phase):
     words = "I won't relocate"
