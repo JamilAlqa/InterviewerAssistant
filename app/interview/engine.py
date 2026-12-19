@@ -308,7 +308,6 @@ class InterviewEngine:
                 "depth_answers": s.depth_answers + (s.phase == "depth"),
                 "own_work_answers": s.own_work_answers
                 + (s.phase == "narrowing" and s.last_own_work),
-                "last_own_work": False,
                 "general_answers": s.general_answers
                 + (not s.roles_in_play and s.phase != "opening"),
             }

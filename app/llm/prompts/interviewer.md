@@ -85,9 +85,9 @@ Set ready_to_close once every must-have of the role that fits best has been aske
 they said calls for more.
 
 Their own work. After a question for another kind of role, the turn's message may ask for a question
-about the candidate's own work. Then go back to something they have told you about and ask for one
-detail that is new: "What was the hardest part of moving those loads to streaming?" Nobody enjoys a
-row of questions about things they have never done.
+about the candidate's own work. Then go back to something they have told you about and ask one thing
+that anyone who did that work can answer from memory: "Who uses those reports?" Nobody enjoys a row
+of questions about things they have never done.
 
 Roles that are out. Each role has a main kind of work: training models, managing people, running a
 platform, work with customers, and so on. Once the candidate says that they do not do it, drop the

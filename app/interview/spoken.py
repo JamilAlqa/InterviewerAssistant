@@ -132,6 +132,28 @@ def joins_two_things(reply: str) -> bool:
     return False
 
 
+_QUESTION_WORD = r"(?:what|how|why|who|which|when|where)\b"
+_SECOND_HALF = re.compile(
+    rf",?\s+and\s+(?:then\s+)?(?:(?P<word>{_QUESTION_WORD})|(?:did|do|does|is|are|was|were|has|"
+    r"have|can|could|would|will) (?:you|it|they|he|she|that|this|those|people|anyone|anybody)\b)",
+    re.IGNORECASE,
+)
+
+
+def has_second_half(reply: str) -> bool:
+    """The strict rule, for a question about their own work: a second question after "and" counts
+    whatever it is about, with a comma or without. "You and your team" is no second question, nor is
+    the second of a pair, as in "how do you decide what goes in and what stays out"."""
+    for part in _SPLIT.split(reply.replace("\u2019", "'")):
+        for m in _SECOND_HALF.finditer(part) if count_questions(part) else ():
+            first = part[: m.start()]
+            inner = re.findall(rf"\b{_QUESTION_WORD}", first.lower())[1:]
+            pair = m["word"] and m["word"].lower() in inner
+            if len(first.split()) > 2 and not pair:  # "Okay, and who is it for?" is one
+                return True
+    return False
+
+
 _WANTS_ROLES = re.compile(
     r"\b(?:hear|hearing|know|learn|tell me|say|understand)\b[^.?!]{0,25}\b(?:about|what)\b"
     r"[^.?!]{0,20}"

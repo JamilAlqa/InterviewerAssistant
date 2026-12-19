@@ -4,7 +4,6 @@ Each fault has a weight: when the second draft has one too, the lighter draft is
 never be said at all is also taken out by code afterwards (`unsayable`).
 """
 
-import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -14,6 +13,7 @@ from app.interview.spoken import (
     asked_before,
     count_questions,
     explains_roles,
+    has_second_half,
     is_closing,
     joins_two_things,
     sentences,
@@ -37,8 +37,6 @@ _TOO_EARLY = {
     ),
     "depth": "It is too early to close. Ask about a must-have that is not asked about yet.",
 }
-# On a turn about their own work: ", and what ..." is a second half, whatever its length.
-_SECOND_HALF = re.compile(r",\s*and\s+(?:what|how|why|who|which|when|where)\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -153,11 +151,7 @@ def find_faults(
         else "Ask about something they enjoy or want to do next."
     )
     if own_work:
-        joined = any(
-            _SECOND_HALF.search(part.replace("\u2019", "'")) and count_questions(part)
-            for part in parts
-        )
-        if joined and not any(f.kind == "two things joined" for f in out):
+        if has_second_half(d.reply) and not any(f.kind == "two things joined" for f in out):
             out.append(Fault("two things joined", 15, (
                 "Its question joins two things. Ask one thing, with one question word and no "
                 'second half after "and".'
@@ -165,8 +159,8 @@ def find_faults(
         if about and not any(key.split(":")[0] in closest for key in about.values()):
             out.append(Fault("not their own work", 25, (
                 f"{', '.join(about)} belongs to another role. This question is about their own "
-                "work: ask for one new concrete detail of something they have already told you "
-                "about, and name no must-have of another role."
+                "work: ask one thing about something they have already told you about that they "
+                "can answer from memory, and name no must-have of another role."
             )))  # fmt: skip
         return out
     if not about and asks and _labels_wanted(d, state, open_must_haves):

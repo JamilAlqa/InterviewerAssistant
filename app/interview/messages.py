@@ -210,7 +210,7 @@ def _operator_note(
     if state.phase == "opening" and not state.roles_in_play:
         about = OPENING_NO_ROLE
     lines = [f"Phase: {state.phase}", OWN_WORK if own_work else about]
-    if own_work and not state.last_asked and not state.unnamed:
+    if own_work and state.last_own_work and not state.last_asked:
         lines.append(OTHER_WORK)
     if state.phase == "opening":
         place = state.facts.get("location_work_model")
@@ -254,13 +254,10 @@ def _operator_note(
             elif state.phase != "opening":
                 line += f". Not asked about yet: {', '.join(not_asked[str(rid)]) or 'none'}"
             lines.append(line)
-        if not own_work:
+        if open_must_haves and not own_work:
             lines.append(
                 f"Open must-haves: {open_must_haves}. Questions about their work go to these only, "
                 "with the label in must_haves_asked."
-                if open_must_haves
-                else "Open must-haves: none. Ask for one more concrete detail of work they have "
-                "done."
             )
     labels = [label for label, key in must_have_keys(roles).items() if key in state.last_asked]
     if labels and state.phase not in ("close", "done") and state.roles_in_play:

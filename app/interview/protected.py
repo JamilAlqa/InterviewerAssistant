@@ -231,7 +231,7 @@ _ASKS_THEM = re.compile(
     r"|\bhow much (?:do|did|are|were) you (?:currently )?(?:earn\w*|getting paid|get paid|paid)\b"
     r"|\bhow much (?:do|did|are|were) you (?:currently )?mak(?:e|ing)" + _WHEN
     + r"|\bwhat (?:(?:do|are) )?you (?:currently )?mak(?:e|ing)(?= (?:" + _MOMENT
-    + r"|a year)\W*$)"
+    + r"|a year)\W*$)|\bwhat (?:do|are) you currently mak(?:e|ing)\W*$"
     r"|\b(?:do|does|did|is|was|were|are|they|job|employer|company) "
     r"(?:they )?pa(?:y|ys|id|ying) you\b"
     r"|\b(?:do|does|did|is|was) (?:your|the|that|they) (?:\w+ ){0,3}pay(?:ing)? you\b"
@@ -242,7 +242,9 @@ _ASKS_THEM = re.compile(
     r"|\b(?:what is|what['\u2019]s|how much is) your (?:(?:base|total|annual|current) )?" + _OWN_PAY
     + r"(?=\W*$| (?:like )?" + _MOMENT + r"| (?:in|at|with) your (?!next|new|ideal|future))"
     r"|\bwhat was your (?:(?:base|total|annual) )?" + _OWN_PAY
-    + r"(?! (?:model|tool|system|report|dashboard|pipeline|service|expect\w*|data|project)s?\b)"
+    + r"(?! (?:model|tool|system|report|dashboard|pipeline|service|expect\w*|data|project|"
+    r"predict(?:ion|or)|forecast(?:ing|er)?|benchmark(?:ing)?|analy(?:sis|tics)|classifier|"
+    r"parser|survey)s?\b)"
     r"|\bchemo\b|\b(?:need|require) any (?:\w+ )?accommodations?\b"
     r"|\b(?:were you|you were) born\b|\bborn in\?|\bwhen are you due\b(?=\W*$)"
     r"|\b(?:graduat\w+|finish\w*) (?:from )?high school\b"

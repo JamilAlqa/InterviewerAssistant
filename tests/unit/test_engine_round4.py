@@ -7,6 +7,8 @@ import pytest
 
 from app.interview import messages
 from app.interview.faults import find_faults
+from app.interview.state import OPENING_TOPICS
+from app.llm.client import LLMError
 from tests.unit.interview_helpers import asked_all, decision, profile
 from tests.unit.test_engine import AxisEmbedder, make, note, state_in, views
 from tests.unit.test_engine_guards import IDS, LONG, far
@@ -206,3 +208,77 @@ def test_the_prompt_says_that_studies_and_own_projects_are_not_another_field():
     text = " ".join(Path(messages.PROMPT_PATH).read_text().split())
     assert "Studies, a bootcamp or own projects in data or software count as such work" in text
     assert 'so "field" is not used then' in text
+
+
+# --- final fixes: what the notes say, and a second half without a comma ---
+
+
+@pytest.mark.parametrize(
+    "reply",
+    ["What did you write in the report and who used it?", "What did you build and why?",
+     "How did it work and what changed?", "What did you build there and did they use it?",
+     "Tell me what you did in it and how it works.", "What did you own and is it still in use?"],
+)  # fmt: skip
+async def test_a_second_half_needs_no_comma_on_an_own_work_turn(reply):
+    start = state_in("narrowing", 4, last_asked=ELSEWHERE)
+    eng, llm = make([decision(reply), decision("Who used it?")], state=start, roles=views(4),
+                    **far())  # fmt: skip
+    assert (await eng.respond(NO)).text == "Who used it?"
+    assert "joins two" in note(llm)
+
+
+@pytest.mark.parametrize(
+    "reply",
+    ["What did you and your team build?", "Who did the cleaning and loading there?",
+     "How do you and the analysts notice that a number is wrong?",
+     "How do you decide what goes in and what stays out?",
+     "Okay, and who is it for?"],
+)  # fmt: skip
+async def test_one_question_with_an_and_in_it_passes_on_an_own_work_turn(reply):
+    start = state_in("narrowing", 4, last_asked=ELSEWHERE)
+    eng, llm = make([decision(reply)], state=start, roles=views(4), **far())
+    assert (await eng.respond(NO)).text == reply
+    assert len(llm.calls) == 1
+
+
+async def test_the_opening_is_not_told_to_dig_when_no_must_have_is_open():
+    known = asked_all(0) + asked_all(1)
+    start = state_in("opening", 2, must_haves_asked=known)
+    eng, llm = make([decision()], state=start, roles=views(2))
+    await eng.respond(LONG)
+    assert "Topics left" in note(llm)
+    assert "Open must-haves" not in note(llm) and "concrete detail" not in note(llm)
+
+
+async def test_the_first_own_work_question_does_not_claim_an_earlier_one():
+    """Every opening topic is covered and every must-have was told already."""
+    start = state_in("opening", 2, covered_topics=list(OPENING_TOPICS),
+                     must_haves_asked=asked_all(0) + asked_all(1))  # fmt: skip
+    eng, llm = make([decision(), decision()], state=start, roles=views(2))
+    await eng.respond(LONG)
+    assert messages.OWN_WORK in note(llm) and messages.OTHER_WORK not in note(llm)
+    await eng.respond(LONG)  # now it is true
+    assert messages.OWN_WORK in note(llm) and messages.OTHER_WORK in note(llm)
+
+
+async def test_after_a_neutral_line_the_last_question_was_not_about_their_own_work():
+    start = state_in("depth", 2, must_haves_asked=asked_all(0) + asked_all(1),
+                     last_own_work=True)  # fmt: skip
+    eng, llm = make([LLMError("down"), decision()], state=start, roles=views(2))
+    await eng.respond(LONG)
+    await eng.respond(LONG)
+    assert messages.OWN_WORK in note(llm) and messages.OTHER_WORK not in note(llm)
+
+
+def test_no_prompt_asks_for_what_the_own_work_note_rules_out():
+    prompt = messages.PROMPT_PATH.read_text()
+    own = " ".join(prompt[prompt.index("Their own work.") :].split("\n\n")[0].split())
+    assert "hardest" not in own and "from memory" in own
+    s = state_in("narrowing", 4)
+    d = decision("Have you run clusters?", must_haves_asked=["M7"])
+    (fault,) = find_faults(
+        d, s, [], own_work=True, keys={"M7": f"{IDS[2]}:0"}, cannot_say=False,
+        explain_roles=False, may_close=False, auth_settled=False, askable=set(),
+        open_must_haves="", closest={IDS[0]},
+    )  # fmt: skip
+    assert "new concrete detail" not in fault.told and "from memory" in fault.told
