@@ -5,8 +5,10 @@ derived from it when the role opens. Functions flush but never commit; the calle
 transaction.
 """
 
+import logging
 import uuid
 
+from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +17,18 @@ from app.embeddings.base import Embedder
 from app.llm.client import LLMClient
 from app.roles.ingest import ingest_jd
 from app.roles.schemas import Requirement, RoleCard
+
+log = logging.getLogger(__name__)
+
+
+def read_card(role: Role) -> RoleCard | None:
+    """The role's card, or None if it does not validate. Only the number of errors is logged: their
+    text quotes the card, which can name the client."""
+    try:
+        return RoleCard.model_validate(role.card)
+    except ValidationError as err:
+        log.error("the card of role %s does not validate: %d errors", role.id, err.error_count())
+        return None
 
 
 async def create_role(

@@ -9,7 +9,10 @@ from sqlalchemy.ext.asyncio import (
 
 from app.config import get_settings
 
-engine: AsyncEngine = create_async_engine(get_settings().database_url, pool_pre_ping=True)
+# Without hide_parameters an error quotes the values of the statement: what a candidate said.
+engine: AsyncEngine = create_async_engine(
+    get_settings().database_url, pool_pre_ping=True, hide_parameters=True
+)
 SessionLocal = async_sessionmaker(engine, expire_on_commit=False)
 
 

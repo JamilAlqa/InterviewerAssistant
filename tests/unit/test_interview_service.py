@@ -549,22 +549,8 @@ async def test_an_interview_without_any_role_left_ends_politely(session, broken)
     assert len(await turns_of(session, interview.id)) == 5
 
 
-# --- fix round 4: a failed save, NUL characters, a role card that does not validate ---
-
-
-async def test_a_failed_save_is_logged_with_its_traceback_and_raised(session, monkeypatch, caplog):
-    cand, _ = await seed(session)
-    interview, _ = await start_interview(session, cand.id, FakeEmbedder())
-
-    async def boom(*a, **kw):
-        raise RuntimeError("the disk is full")
-
-    monkeypatch.setattr(session, "flush", boom)
-    with caplog.at_level("ERROR"), pytest.raises(RuntimeError, match="disk is full"):
-        await run_turn(interview.id, "I ran it", db=session, llm=FakeLLM([decision("Who?")]),
-                       embedder=FakeEmbedder())  # fmt: skip
-    errors = [r for r in caplog.records if r.levelname == "ERROR"]
-    assert errors and errors[0].exc_info and "disk is full" in caplog.text
+# --- fix round 4: NUL characters, a role card that does not validate ---
+# (A failed save is in test_log_privacy.py, with real database errors.)
 
 
 async def test_nul_characters_are_removed_before_anything_uses_the_answer(session):

@@ -40,7 +40,8 @@ from app.interview.state import (
 )
 from app.interview.trend import trend_scores
 from app.llm.client import LLMClient
-from app.roles.schemas import RoleCard
+from app.logs import without_messages
+from app.roles.service import read_card
 
 log = logging.getLogger(__name__)
 
@@ -73,17 +74,8 @@ class _NoModel:
         raise AssertionError("the opening must not call the model")
 
 
-def _with_card(role: Role) -> tuple[Role, RoleCard | None]:
-    """The role and its validated card; a card that does not validate is the same as a missing
-    role: it is left out, and the interview goes on without it."""
-    try:
-        return role, RoleCard.model_validate(role.card)
-    except ValidationError as err:
-        log.error("the card of role %s does not validate: %d errors", role.id, err.error_count())
-        return role, None
-
-
 async def _role_views(db: AsyncSession, *where) -> list[RoleView]:
+    """A role whose card does not validate is left out, as if it were missing."""
     roles = (await db.scalars(select(Role).where(*where).order_by(Role.id))).all()
     vecs: dict[UUID, list[list[float]]] = {r.id: [] for r in roles}
     rows = await db.execute(
@@ -103,8 +95,8 @@ async def _role_views(db: AsyncSession, *where) -> list[RoleView]:
             is_public=role.is_public,
             must_have_vecs=vecs[role.id],
         )
-        for role, card in map(_with_card, roles)
-        if card is not None
+        for role in roles
+        if (card := read_card(role)) is not None
     ]
 
 
@@ -326,8 +318,10 @@ async def run_turn(
 
     try:
         await _save(db, interview, candidate, engine, turn, text, last, received, replied)
-    except Exception:
-        log.exception("could not save the exchange of interview %s", interview.id)
+    except Exception as err:
+        # Not interview.id: after a failed flush that raises, and hides the real error.
+        log.error("could not save the exchange of interview %s", interview_id,
+                  exc_info=without_messages(err))  # fmt: skip
         raise
     return turn
 

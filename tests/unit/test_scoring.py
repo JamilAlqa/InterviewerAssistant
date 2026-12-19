@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import func, select, update
 
-from app.db.models import Candidate, Interview, Match, MatchEvidence
+from app.db.models import Candidate, Interview, Match, MatchEvidence, Role
 from app.llm.client import LLMError, LLMRefused
 from app.matching.scoring import (
     SYSTEM,
@@ -701,8 +701,6 @@ async def test_force_keeps_matches_of_roles_closed_since_and_ranks_stay_1_to_n(s
     })  # fmt: skip
     first = await run(session, made, llm)
     assert [m.rank for m in first] == [1, 2, 3]
-    from app.db.models import Role
-
     (await session.get(Role, made.roles["Beta"])).status = "closed"
     await session.commit()
     again = await run(
@@ -853,3 +851,82 @@ async def test_answered_topics_are_not_asked_about_again(session):
     (match,) = await run(session, made, RoleLLM({"Alpha": scoring()}, answers=turns_answers()))
     assert "Ask about pay expectation" not in match.verify_on_call
     assert "Ask about location and work model" in match.verify_on_call
+
+
+# ---- final fixes: closed roles, a role card that does not validate -----------------------
+
+
+async def _stored(db, made, title):
+    """Score and quotes of a role's match, read from the database."""
+    match = await db.scalar(
+        select(Match)
+        .where(Match.interview_id == made.interview_id, Match.role_id == made.roles[title])
+        .execution_options(populate_existing=True)
+    )
+    if match is None:
+        return None
+    return match.score, sorted(e.quote or "" for e in (await evidence_of(db, match)).values())
+
+
+@pytest.mark.parametrize("also_alpha", [False, True])
+async def test_a_retry_after_a_failed_forced_run_keeps_the_matches_of_closed_roles(
+    session, also_alpha
+):
+    made = await make_world(session, [RoleSpec("Alpha"), RoleSpec("Beta")])
+    beta = scoring(judge(made, "Beta", "Pipelines", "met", PIPES, "resume"))
+    await run(session, made, RoleLLM({"Alpha": scoring(), "Beta": beta}))
+    before = await _stored(session, made, "Beta")
+    assert before[0] == 2 and PIPES in before[1]
+    for title in ["Beta", "Alpha"] if also_alpha else ["Beta"]:
+        (await session.get(Role, made.roles[title])).status = "closed"
+    await session.commit()
+    if also_alpha:  # no role is open: nothing is judged, so the failure is put there directly
+        await session.execute(update(Interview).values(scoring_status="failed"))
+        await session.commit()
+    else:
+        with pytest.raises(ScoringFailedError):
+            await run(session, made, RoleLLM({"Alpha": LLMError("down")}), force=True)
+    again = await run(session, made, RoleLLM({"Alpha": scoring()}))  # a plain retry
+    assert [m.rank for m in again] == [1, 2]
+    assert await _stored(session, made, "Beta") == before
+
+
+async def _break_card(db, made, *titles):
+    for title in titles:
+        (await db.get(Role, made.roles[title])).card = {"title": title, "location": "Hidden Corp"}
+    await db.commit()
+
+
+async def test_a_role_card_that_does_not_validate_is_left_to_the_recruiter(session, caplog):
+    made = await make_world(session, [RoleSpec("Alpha"), RoleSpec("Beta")])
+    await _break_card(session, made, "Beta")
+    llm = RoleLLM({"Alpha": scoring(judge(made, "Alpha", "Pipelines", "met", PIPES, "resume"))})
+    with caplog.at_level("ERROR"):
+        alpha, beta = await run(session, made, llm)
+    assert (alpha.role_id, alpha.score, alpha.needs_review) == (made.roles["Alpha"], 2, False)
+    assert (beta.role_id, beta.score, beta.needs_review) == (made.roles["Beta"], 0, True)
+    assert {e.verdict for e in (await evidence_of(session, beta)).values()} == {"unknown"}
+    assert any("card" in line for line in beta.verify_on_call)
+    assert [c["title"] for c in llm.calls] == ["Alpha"]  # no model call for it
+    (record,) = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert str(made.roles["Beta"]) in record.getMessage() and "11 errors" in record.getMessage()
+    assert "Hidden Corp" not in caplog.text
+    assert await session.scalar(select(Interview.scoring_status)) == "done"
+
+
+async def test_when_no_card_validates_every_role_still_gets_a_match(session):
+    """Every finished interview gives the recruiter something to see; a retry would not help."""
+    made = await make_world(session, [RoleSpec("Alpha"), RoleSpec("Beta")])
+    await _break_card(session, made, "Alpha", "Beta")
+    llm = RoleLLM({})
+    matches = await run(session, made, llm)
+    assert [(m.rank, m.needs_review) for m in matches] == [(1, True), (2, True)]
+    assert llm.purposes() == ["scoring_answers"]
+
+
+async def test_a_broken_card_does_not_hide_that_every_readable_role_failed(session):
+    made = await make_world(session, [RoleSpec("Alpha"), RoleSpec("Beta")])
+    await _break_card(session, made, "Beta")
+    with pytest.raises(ScoringFailedError):
+        await run(session, made, RoleLLM({"Alpha": LLMError("down")}))
+    assert await session.scalar(select(Interview.scoring_status)) == "failed"

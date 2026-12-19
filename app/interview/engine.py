@@ -66,6 +66,7 @@ from app.interview.state import (
 )
 from app.interview.trend import trend_scores
 from app.llm.client import FakeScriptError, LLMClient, LLMError
+from app.logs import without_messages
 from app.matching.quotes import find_quote_span, has_content
 
 log = logging.getLogger(__name__)
@@ -191,8 +192,9 @@ class InterviewEngine:
             text = self._fall_back(phase)
         except FakeScriptError:  # only test doubles raise it: a wrong script must show
             raise
-        except Exception:
-            log.exception("interview turn fell back: an error in our own code")
+        except Exception as err:
+            log.error("interview turn fell back: an error in our own code",
+                      exc_info=without_messages(err))  # fmt: skip
             text = self._fall_back(phase)
 
         self.history += [
@@ -259,8 +261,9 @@ class InterviewEngine:
         try:
             (vec,) = await asyncio.wait_for(self._embedder.embed([text]), EMBED_TIMEOUT_S)
             self.trend = self._trend([*self._chunk_vecs, vec])
-        except Exception:  # any provider's error: the trend is a hint, the interview goes on
-            log.warning("could not embed an answer; keeping the last trend", exc_info=True)
+        except Exception as err:  # any provider's: the trend is a hint, the interview goes on
+            log.warning("could not embed an answer; keeping the last trend",
+                        exc_info=without_messages(err))  # fmt: skip
             return
         self._chunk_vecs.append(vec)
         self.answer_vec = vec
@@ -653,13 +656,17 @@ class InterviewEngine:
         finished += [k for k in state.last_asked if k in state.answered]
         state.closed = list(dict.fromkeys([*state.closed, *finished]))
 
+        # Labels are free text for the model: only those that exist are logged.
+        real = {*self._must_haves, "place", "setup", "field"}
+        roles = {str(r.id) for r in self._roles}
         log.info(
             "report: asks about %s; done %s; not done %s; drops %s",
-            d.must_haves_asked,
-            [a.must_have for a in d.answered if a.has_done],
-            [a.must_have for a in d.answered if not a.has_done],
-            [(x.role[-4:], x.denies) for x in d.drop_roles],
-        )
+            [m if m in real else "?" for m in d.must_haves_asked],
+            [a.must_have if a.must_have in real else "?" for a in d.answered if a.has_done],
+            [a.must_have if a.must_have in real else "?" for a in d.answered if not a.has_done],
+            [(x.role[-4:] if x.role in roles else "?", x.denies if x.denies in real else "?")
+             for x in d.drop_roles],
+        )  # fmt: skip
         before = state.roles_in_play
         self._restore(state, d, answer)
         drop = self._ruled_out(state, d, said)

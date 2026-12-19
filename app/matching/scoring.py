@@ -41,6 +41,7 @@ from app.db.models import Turn as TurnRow
 from app.interview.protected import mentions_protected
 from app.interview.state import EMAIL, FACT_KEYS, InterviewState
 from app.llm.client import LLMClient, LLMError
+from app.logs import without_messages
 from app.matching.answers import (
     CheckedAnswers,
     StatedPay,
@@ -64,6 +65,7 @@ from app.matching.quotes import (
 from app.matching.years import total_years
 from app.roles.names import drop_client_keywords, scrub_client_name
 from app.roles.schemas import RoleCard
+from app.roles.service import read_card
 
 log = logging.getLogger(__name__)
 
@@ -72,6 +74,7 @@ EFFORT = "medium"
 STALE_CLAIM = timedelta(minutes=10)  # a "running" claim older than this is taken over
 FAILED_SUMMARY = "Scoring failed for this role and needs a manual look."
 FAILED_NOTE = "Scoring could not be completed for this role: review the resume and transcript"
+CARD_NOTE = "This role's card could not be read: correct the role, then score again"
 SCANNED_NOTE = "Resume was scanned: check it against the original"
 NO_RESUME_NOTE = "No resume on file"
 ANSWERS_NOTE = (
@@ -144,7 +147,7 @@ class _Req:
 class _RoleData:
     id: uuid.UUID
     title: str
-    card: RoleCard
+    card: RoleCard | None  # None: it does not validate, so the recruiter has to look
     client_name: str | None  # only when it must stay hidden
     pay_min: int | None
     pay_max: int | None
@@ -301,16 +304,16 @@ async def _load(db: AsyncSession, interview_id: uuid.UUID) -> tuple[_Material, l
         trend[p.role_id] = float(p.score)  # the last one wins: the latest point
     data = []
     for r in roles:
-        card = RoleCard.model_validate(r.card)
+        card = read_card(r)
         hidden = r.client_name if r.client_name and not r.is_public else None
         data.append(
             _RoleData(
                 id=r.id,
                 title=r.title,
-                card=_scrub_card(card, hidden),
+                card=_scrub_card(card, hidden) if card else None,
                 client_name=hidden,
-                pay_min=r.pay_min if r.pay_min is not None else card.pay_min,
-                pay_max=r.pay_max if r.pay_max is not None else card.pay_max,
+                pay_min=r.pay_min if r.pay_min is not None or not card else card.pay_min,
+                pay_max=r.pay_max if r.pay_max is not None or not card else card.pay_max,
                 reqs=reqs[r.id],
                 trend=trend.get(r.id, 0.0),
             )
@@ -375,6 +378,7 @@ def _material_text(m: _Material, today: date) -> str:
 
 def _role_text(role: _RoleData, m: _Material, today: date) -> str:
     c = role.card
+    assert c is not None  # a role without a card is not judged
     exp = experience(m.profile, c.relevant_experience_keywords, today)
     lines = [
         "ROLE (from the recruiter)",
@@ -656,14 +660,18 @@ def _result(
     role: _RoleData, agreed: dict[uuid.UUID, Claim] | None, m: _Material, answers: CheckedAnswers,
     today: date,
 ) -> _RoleResult:  # fmt: skip
-    """The match of one role. `agreed` is None when its own model call failed."""
+    """The match of one role. `agreed` is None when its own model call failed, or when its card
+    could not be read and there was none."""
     pay = pay_fit(answers.pay.range, role.pay_min, role.pay_max)
-    loc = location_fit(_location(m, answers.location), role.card.location, role.card.work_model)
+    card, loc = role.card, None
+    if card is not None:
+        loc = location_fit(_location(m, answers.location), card.location, card.work_model)
     evidence = _evidence(role, agreed or {})
-    if agreed is None:
-        lines = list(dict.fromkeys([FAILED_NOTE, *_common_lines(m, answers)]))
+    if agreed is None or card is None:
+        note = FAILED_NOTE if card else CARD_NOTE
+        lines = list(dict.fromkeys([note, *_common_lines(m, answers)]))
         return _RoleResult(role, evidence, FAILED_SUMMARY, True, 0, 0, lines, pay, loc)
-    exp = experience(m.profile, role.card.relevant_experience_keywords, today)
+    exp = experience(m.profile, card.relevant_experience_keywords, today)
     met, contra, nice = _tally(role, evidence)
     return _RoleResult(
         role, evidence, _summary(role, evidence), False, role_score(met, contra, nice), met,
@@ -722,9 +730,10 @@ async def _kept_matches(
 
 async def _persist(
     db: AsyncSession, interview_id: uuid.UUID, m: _Material, auth: WorkAuth,
-    ranked: list[_RoleResult], mine: datetime, keep_closed: bool,
+    ranked: list[_RoleResult], mine: datetime,
 ) -> None:  # fmt: skip
-    """Store everything and finish the claim, in one transaction. The claim must still be ours."""
+    """Store everything and finish the claim, in one transaction. The claim must still be ours.
+    The matches of roles that are closed by now stay: nothing would bring them back."""
     done = await db.execute(
         update(Interview)
         .where(
@@ -739,7 +748,7 @@ async def _persist(
         await db.rollback()
         raise ScoringInProgressError("this interview's scoring was taken over by another call")
     open_ids = {r.role.id for r in ranked}
-    kept = await _kept_matches(db, interview_id, open_ids) if keep_closed else []
+    kept = await _kept_matches(db, interview_id, open_ids)
     await db.execute(
         delete(Match).where(
             Match.interview_id == interview_id,
@@ -792,8 +801,9 @@ async def _mark_failed(db: AsyncSession, interview_id: uuid.UUID, mine: datetime
             .values(scoring_status="failed")
         )
         await db.commit()
-    except Exception:
-        log.exception("could not mark scoring of %s as failed", interview_id)
+    except Exception as err:
+        log.error("could not mark scoring of %s as failed", interview_id,
+                  exc_info=without_messages(err))  # fmt: skip
 
 
 async def score_interview(
@@ -804,11 +814,12 @@ async def score_interview(
     Returns the stored matches in rank order. The work is claimed through `scoring_status` in one
     UPDATE, so two simultaneous calls do not both score; a failed run can be started again; a
     claim still "running" after ten minutes is taken over; a finished one returns what is stored
-    unless `force` replaces it (matches of roles closed since are kept and the ranks run 1..n).
+    unless `force` replaces it. Matches of roles closed since are always kept; ranks run 1..n.
     Everything is read first and no transaction is open during the model calls. A role whose call is
-    refused or fails gets a match with needs_review and score 0. If the calls of all roles fail, or
-    the check of the claims fails twice, nothing is stored, the status is "failed" and
-    ScoringFailedError is raised. Any other error also sets "failed" and is raised.
+    refused or fails, or whose card does not validate, gets a match with needs_review and score 0.
+    If the calls of all roles fail, or the check of the claims fails twice, nothing is stored, the
+    status is "failed" and ScoringFailedError is raised. Any other error also sets "failed" and is
+    raised.
 
     Also sets candidates.work_authorized and work_auth_evidence when the candidate's own words are
     clear (never part of the score), and clears them when the answer was unclear. The session's
@@ -823,7 +834,7 @@ async def score_interview(
         await db.commit()  # no transaction while the model works
         if not roles:
             answers = await _read_candidate(material, llm, interview_id)
-            await _persist(db, interview_id, material, answers.auth, [], mine, force)
+            await _persist(db, interview_id, material, answers.auth, [], mine)
             return await _stored_matches(db, interview_id)
         today = date.today()
         text = _material_text(material, today)
@@ -837,23 +848,23 @@ async def score_interview(
             async with sem:
                 return await _read_candidate(material, llm, interview_id)
 
-        judged = [await one(roles[0])]  # the first call writes the prompt cache for the rest
+        readable = [r for r in roles if r.card is not None]
+        # The first call writes the prompt cache for the rest.
+        judged = [await one(r) for r in readable[:1]]
         try:
             async with asyncio.TaskGroup() as group:
                 reading = group.create_task(read())
-                tasks = [group.create_task(one(r)) for r in roles[1:]]
+                tasks = [group.create_task(one(r)) for r in readable[1:]]
         except ExceptionGroup as group_error:
             raise group_error.exceptions[0] from None
         judged += [t.result() for t in tasks]
-        if all(claims is None for claims in judged):
+        if readable and all(claims is None for claims in judged):
             raise ScoringFailedError("every role failed; nothing was stored")
         answers = reading.result()
         agreed = await _agreed_claims(judged, llm, interview_id, sem)
-        results = [
-            _result(role, claims, material, answers, today)
-            for role, claims in zip(roles, agreed, strict=True)
-        ]
-        await _persist(db, interview_id, material, answers.auth, _rank(results), mine, force)
+        by_role = {r.id: claims for r, claims in zip(readable, agreed, strict=True)}
+        results = [_result(r, by_role.get(r.id), material, answers, today) for r in roles]
+        await _persist(db, interview_id, material, answers.auth, _rank(results), mine)
     except ScoringInProgressError:
         raise
     except BaseException:

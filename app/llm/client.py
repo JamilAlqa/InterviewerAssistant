@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings, get_settings
 from app.db.models import LLMCall
+from app.logs import without_messages
 
 log = logging.getLogger(__name__)
 
@@ -44,6 +45,21 @@ class LLMConfigError(ValueError):
 
 class FakeScriptError(AssertionError):
     """A test's FakeLLM script does not match the calls made."""
+
+
+def _where(err: ValidationError) -> str:
+    """Where a reply is wrong and how, never what it says: it can repeat the candidate's words."""
+    found = err.errors(include_url=False, include_context=False, include_input=False)
+    places = [f"{'.'.join(map(str, e['loc'])) or 'reply'} ({e['type']})" for e in found]
+    more = f" and {len(places) - 5} more" if len(places) > 5 else ""
+    return ", ".join(places[:5]) + more
+
+
+def _named(err: Exception) -> str:
+    """An error of the API by status, type and request id. Its message can quote the request."""
+    if not isinstance(err, anthropic.APIStatusError):
+        return str(err)  # the SDK's own fixed texts
+    return f"{type(err).__name__} {err.status_code}, {err.type}, request {err.request_id}"
 
 
 class LLMClient(Protocol):
@@ -130,8 +146,8 @@ class AnthropicLLM:
                 return schema.model_validate_json(text)
             except ValidationError as err:
                 raise LLMError(
-                    f"{purpose} reply did not match {schema.__name__}: {err}"
-                ) from err
+                    f"{purpose} reply did not match {schema.__name__}: {_where(err)}"
+                ) from None  # the error quotes the reply
         except LLMError:
             raise
         except asyncio.CancelledError:  # the caller's own time was up
@@ -144,7 +160,7 @@ class AnthropicLLM:
             if isinstance(err, TypeError) and "authentication" not in str(err).lower():
                 raise  # a bug of ours, not a model failure
             stop_reason = f"error:{type(err).__name__}"
-            raise LLMError(f"{purpose} model call failed: {err}") from err
+            raise LLMError(f"{purpose} model call failed: {_named(err)}") from err
         finally:
             await self._log(
                 purpose=purpose,
@@ -170,9 +186,10 @@ class AnthropicLLM:
                         stop_reason=stop_reason,
                     )
                 )
-        except Exception:
+        except Exception as err:
             # Losing a usage row must not break the interview.
-            log.exception("could not record llm_calls row for %s", purpose)
+            log.error("could not record llm_calls row for %s", purpose,
+                      exc_info=without_messages(err))  # fmt: skip
 
 
 class FakeLLM:
