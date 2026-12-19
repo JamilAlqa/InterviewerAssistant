@@ -5,7 +5,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from app.candidates.schemas import CandidateProfile
-from app.interview.state import Fact, TurnDecision
+from app.interview.state import DropRole, Fact, TurnDecision
 from app.roles.schemas import Requirement, RoleCard
 
 START = datetime(2026, 12, 18, 15, 0, tzinfo=UTC)
@@ -77,17 +77,24 @@ def decision(reply=PLAIN, **kw) -> TurnDecision:
     base = dict(
         topics_covered=[], topics_declined=[], drop_roles=[], improper_request=False,
         nothing_more_on=[], ask_about="", open_question=True, must_haves_asked=[],
-        ready_to_close=False,
+        ready_to_close=False, answered=[], restore_roles=[],
     )  # fmt: skip
     return TurnDecision(reply=reply, facts=facts, **(base | kw))
 
 
+def asked_all(role: int = 0, musts: int = 3) -> list[str]:
+    """State keys of every must-have of one role, as asked about already."""
+    return [f"{role_ids(role + 1)[role]}:{i}" for i in range(musts)]
+
+
+def drops(role_ids, words, refuses=False) -> list[DropRole]:
+    """The roles dropped for the same words of the candidate."""
+    return [DropRole(role=str(r), words=words, refuses=refuses) for r in role_ids]
+
+
 def covers(*topics: str) -> dict:
     """Decision arguments for topics that were answered: each needs a fact to count."""
-    said = {
-        "location_work_model": "Denver, hybrid",
-        "work_authorization": "authorized to work in the US",
-    }
+    said = {"location_work_model": "Denver, hybrid"}
     return dict(topics_covered=list(topics), facts={t: said.get(t, f"said {t}") for t in topics})
 
 

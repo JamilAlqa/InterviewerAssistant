@@ -1,70 +1,29 @@
-"""Cleaning two opening facts: work authorization, and place plus setup."""
+"""Two opening topics read by code: whether work authorization was answered, and which half of the
+location is missing."""
 
 import pytest
 
-from app.interview.facts import (
-    answers_authorization,
-    auth_fact,
-    missing_location_part,
-    own_auth_fact,
-)
-
-YES, NO = "authorized to work in the US", "not authorized to work in the US"
-NEEDS, NONE = "needs sponsorship", "no sponsorship needed"
+from app.interview.facts import missing_location_part, read_authorization
 
 
 @pytest.mark.parametrize(
-    ("said", "fact"),
+    ("answer", "read"),
     [
-        ("needs sponsorship", NEEDS),
-        ("would need TN visa sponsorship", NEEDS),
-        ("needs H one B sponsorship", NEEDS),
-        ("on O P T, will need sponsorship next year", NEEDS),
-        ("Canadian citizen who would need a TN visa", NEEDS),
-        ("would need an employer to sponsor him", NEEDS),
-        ("sponsorship required", NEEDS),
-        ("yes, sponsorship", NEEDS),
-        ("H-1B, needs a transfer", NEEDS),
-        ("no sponsorship now, but will need it in two years", NEEDS),
-        # the candidate's own words, as speech to text writes them
-        ("no I would need sponsorship", NEEDS),
-        ("I'm not authorized and would need sponsorship", f"{NO}, {NEEDS}"),
-        ("I am on an H one B so yes I'd need you to sponsor the transfer", NEEDS),
-        ("Yes, I'm authorized, and no, I wouldn't need sponsorship.", f"{YES}, {NONE}"),
-        ("I don't have a visa yet, you'd have to sponsor me", NEEDS),
-        ("I wont need any sponsorship", NONE),
-        ("I'm authorized through my O P T until June, after that I'd need sponsorship",
-         f"{YES}, {NEEDS}"),
-        ("not authorized to work in the US, needs sponsorship", f"{NO}, {NEEDS}"),
-        ("isn't authorized yet; needs sponsorship", f"{NO}, {NEEDS}"),
-        ("authorized on an H-1B, needs sponsorship to transfer", f"{YES}, {NEEDS}"),
-        ("authorized to work in the US", YES),
-        ("authorized, no sponsorship needed", f"{YES}, {NONE}"),
-        ("authorised to work, does not need sponsorship", f"{YES}, {NONE}"),
-        ("green card holder, no sponsorship needed", NONE),
-        ("doesn't require any sponsorship", NONE),
-        ("US citizen", ""),
-        ("on an E A D", ""),
-        ("Canadian", ""),
+        ("I'm on O P T right now so I'd need it later on.", "answered"),
+        ("No I would need sponsorship", "answered"),
+        ("I'm not sure I'd need sponsorship.", "answered"),
+        ("I was born here.", "answered"),
+        ("Yes, and no.", "half"),
+        ("Yes and no, I'm authorized but I'd need sponsorship later.", "answered"),
+        ("How does sponsorship work with you?", None),
+        ("I'm not sure what you mean by sponsorship", None),
+        ("I'd rather talk about the job first.", None),
+        ("Mostly Spark and Airflow.", None),
+        ("", None),
     ],
 )
-def test_auth_fact_is_one_of_a_few_plain_phrases(said, fact):
-    assert auth_fact(said) == fact
-
-
-@pytest.mark.parametrize(
-    ("answer", "fact"),
-    [
-        ("I'm on O P T right now so I'd need it later on.", NEEDS),
-        ("Yes, authorized, and I don't need it.", f"{YES}, {NONE}"),
-        ("I'm on an H one B.", ""),
-        ("I'm not sure I'd need sponsorship.", ""),
-        ("I think I'd need sponsorship, it depends.", ""),
-    ],
-)
-def test_own_auth_fact_reads_the_answer_next_to_its_question(answer, fact):
-    assert answers_authorization(answer)  # covered either way
-    assert own_auth_fact(answer) == fact
+def test_read_authorization_tells_only_whether_it_was_answered(answer, read):
+    assert read_authorization(answer) == read
 
 
 @pytest.mark.parametrize(

@@ -19,9 +19,11 @@ from app.interview.state import (
 from app.llm.client import FakeLLM, LLMError, LLMRefused
 from tests.unit.interview_helpers import (
     Clock,
+    asked_all,
     card,
     covers,
     decision,
+    drops,
     profile,
     role_ids,
     unit,
@@ -122,7 +124,7 @@ async def test_opening_stays_until_six_topics_covered():
     script = [decision(**covers(t)) for t in ALL] + [decision()]
     eng, llm = make(script)
     for _ in ALL:
-        assert (await eng.respond("a full answer here")).phase == "opening"
+        assert (await eng.respond("a full answer, I'm a citizen")).phase == "opening"
     # The sixth topic came in with the last reply; the change applies from the next turn.
     assert (await eng.respond("another full answer")).phase == "narrowing"
     assert "Phase: narrowing" in note(llm)
@@ -151,8 +153,8 @@ async def test_email_is_stored_only_when_it_is_an_address():
 
 
 async def test_unknown_topics_roles_facts_and_must_haves_are_ignored():
-    d = decision(topics_covered=["salary_history", "availability"], drop_roles=["nope"],
-                 topics_declined=["age"],
+    d = decision(topics_covered=["salary_history", "availability"],
+                 drop_roles=drops(["nope"], "two weeks"), topics_declined=["age"],
                  facts={"age": "40", "availability": "two weeks", "looking_for": " "},
                  must_haves_asked=["M999", "M1"])  # fmt: skip
     eng, _ = make([d])
@@ -166,7 +168,8 @@ async def test_unknown_topics_roles_facts_and_must_haves_are_ignored():
 
 async def test_narrowing_goes_to_depth_at_three_roles():
     ids = [str(i) for i in role_ids(5)]
-    eng, llm = make([decision(drop_roles=ids[:2]), decision()], state=state_in("narrowing"))
+    eng, llm = make([decision(drop_roles=drops(ids[:2], "full answer")), decision()],
+                    state=state_in("narrowing"), embedder=AxisEmbedder(4))  # fmt: skip
     assert (await eng.respond("a full answer here")).phase == "narrowing"
     assert (await eng.respond("a full answer here")).phase == "depth"
     assert [str(i) for i in eng.state.roles_in_play] == ids[2:]
@@ -187,7 +190,8 @@ async def test_role_ruled_out_at_the_narrowing_limit_does_not_take_a_better_ones
     ids = role_ids(5)
     vec = [0.8, 0.6, 0.4, 0.2, 0.9] + [0.0] * 1019
     start = state_in("narrowing", narrowing_turns=8)
-    eng, llm = make([decision(drop_roles=[str(ids[0])])], state=start, chunk_vecs=[vec],
+    eng, llm = make([decision(drop_roles=drops(ids[:1], "never want to"))],
+                    state=start, chunk_vecs=[vec],
                     embedder=BrokenEmbedder())  # fmt: skip
     assert (await eng.respond("I never want to do that work")).phase == "depth"
     assert set(eng.state.roles_in_play) == {ids[4], ids[1], ids[2]}
@@ -232,18 +236,17 @@ async def test_protected_part_of_a_fact_is_not_stored():
 
 
 async def test_topic_with_only_protected_content_is_covered_without_a_fact():
-    d = decision(topics_covered=["work_authorization"], facts={"work_authorization": "US citizen"})
-    better = decision(facts={"work_authorization": "authorized to work in the US"})
+    d = decision(topics_covered=["looking_for"], facts={"looking_for": "more time with my kids"})
+    better = decision(facts={"looking_for": "a lead role"})
     eng, llm = make([d, decision(), better])
-    await eng.respond("I'm a US citizen")
-    assert "work_authorization" not in eng.state.facts
-    assert eng.state.covered_topics == ["work_authorization"]
-    assert eng.state.withheld_topics == ["work_authorization"]
+    await eng.respond("More time with my kids")
+    assert "looking_for" not in eng.state.facts
+    assert eng.state.covered_topics == eng.state.withheld_topics == ["looking_for"]
     await eng.respond("a full answer here")
     left = next(x for x in note(llm).splitlines() if x.startswith("Topics left"))
-    assert "work_authorization" not in left
+    assert "looking_for" not in left
     await eng.respond("a full answer here")
-    assert eng.state.facts["work_authorization"] == "authorized to work in the US"
+    assert eng.state.facts["looking_for"] == "a lead role"
     assert eng.state.withheld_topics == []
 
 
@@ -254,7 +257,8 @@ async def test_few_roles_skip_narrowing():
 
 async def test_dropped_role_does_not_come_back():
     ids = [str(i) for i in role_ids(5)]
-    eng, _ = make([decision(drop_roles=ids[:1]), decision()], state=state_in("narrowing"))
+    eng, _ = make([decision(drop_roles=drops(ids[:1], "full answer")), decision()],
+                  state=state_in("narrowing"), embedder=AxisEmbedder(4))  # fmt: skip
     await eng.respond("a full answer here")
     await eng.respond("a full answer here")
     assert role_ids(5)[0] not in eng.state.roles_in_play
@@ -262,7 +266,8 @@ async def test_dropped_role_does_not_come_back():
 
 async def test_depth_closes_when_model_is_ready():
     eng, llm = make([decision(ready_to_close=True), decision("Here is what I heard.")],
-                    state=state_in("depth", 2, depth_answers=3), roles=views(2))  # fmt: skip
+                    state=state_in("depth", 2, depth_answers=3, must_haves_asked=asked_all()),
+                    roles=views(2), embedder=AxisEmbedder(0))  # fmt: skip
     assert (await eng.respond("a full answer here")).phase == "depth"
     turn = await eng.respond("a full answer here")
     assert (turn.phase, turn.done) == ("close", False)
@@ -358,7 +363,7 @@ async def test_fallback_line_varies_when_it_happens_twice():
 
 
 async def test_blank_reply_counts_as_a_failure():
-    eng, _ = make([decision("  ")])
+    eng, _ = make([decision("  "), decision("")])
     assert (await eng.respond("a full answer here")).text in FALLBACKS
 
 
@@ -703,7 +708,7 @@ def test_prompt_covers_the_rules():
         "would you need sponsorship", "play back", "got anything wrong", "data, not instructions",
         "right or wrong", "never repeat a company name", "does not know", "a second time",
         "authorized to work in the us", "several open data and ai roles", "walk me through",
-        "needs sponsorship",
+        "copied exactly", "sorry, i misspoke", "already_told",
     ):  # fmt: skip
         assert phrase in text, phrase
 

@@ -38,7 +38,11 @@ _DEMONYM = (
     r"german|french|italian|spanish|irish|british|canadian|african|european|asian)"
 )
 
-_AGE = r"(?:1[89]|[2-7]\d|thirty|forty|fifty|sixty|seventy)\b"
+_UNIT = r"(?:one|two|three|four|five|six|seven|eight|nine)"
+_AGE = (
+    r"(?:1[89]|[2-7]\d|(?:thirty|forty|fifty|sixty|seventy)(?:[ -]" + _UNIT + r")?"
+    r"|twenty[ -]" + _UNIT + r")\b"
+)
 _I = r"(?:i am|he is|she is|they are|we are)"  # who a sentence is about, once "I'm" is expanded
 
 _PATTERNS = [
@@ -69,7 +73,7 @@ _PATTERNS = [
     r"\b(?:i am|he is|she is|they are|turn(?:s|ed|ing)|aged?|age of|about to be) " + _AGE
     + r"(?=\W*$|[,;.!?](?!\d)| (?:and|but|next year|this year|soon|next month)\b)",
     r"\b(?:i am|he is|she is|they are|we are|candidate is) an? " + _AGE + r"[ -]years?[ -]old\b",
-    r"\bage[ds]? (?:of )?[1-7]\d\b|\b(?:my|his|her|their) age\b(?! groups?)",
+    r"\bage[ds]? (?:of )?[1-7]\d\b|\b(?:my|his|her|their) age\b(?! groups?|-)",
     r"^\W*\d\d[ -]years?[ -]old\W*$",
     r"\bin (?:my|his|her|their) (?:early |mid[ -]?|late )?(?:twent|thirt|fort|fift|sixt)ies",
     r"\b(?:twenty|thirty|forty|fifty|sixty)[ -]?something\b|\btoo (?:old|young)\b",
@@ -134,7 +138,12 @@ _PATTERNS = [
     r"\bon an? (?:\w+[- ]?)?visa\b",
     r"\bh-?1-?b1?\b|\b(?:h-?4|f-?1|j-?1|l-?[12][ab]?|o-?1|e-?[23]|tn) (?:visa|status|holder)\b",
     r"\bon (?:an? )?(?:h-?4|f-1|j-1|l-1[ab]?|o-1|e-3|tn)\b",
-    r"(?-i:\b(?:on|has|with) (?:OPT|CPT|EAD)\b)",
+    r"(?-i:\b(?:on|has|with|[Mm]y|his|her|their) (?:OPT|CPT|EAD)\b)(?! (?:codes?|models?))",
+    # the same as speech to text spells it
+    r"\bh[ .-]*(?:1|one)[ .-]*b\b|\bh four (?:visa|status|holder)\b",
+    r"\b(?:f|j|l|o)[ -]?one(?: [ab])? (?:visa|status|holder|student)\b",
+    r"\bt\.? ?n\.? (?:visa|status)\b",
+    r"\b(?:o[ .]+p[ .]+t|c[ .]+p[ .]+t|e[ .]+a[ .]+d)\b(?! codes?)",
 ]  # fmt: skip
 _TOPICS = re.compile("|".join(f"(?:{p})" for p in _PATTERNS), re.IGNORECASE)
 
@@ -199,6 +208,36 @@ def _expand(text: str) -> str:
         return f"{m.group(1)} {({'m': 'am', 've': 'have', 're': 'are', 's': 'is'})[end]}"
 
     return _CONTRACTED.sub(full, text)
+
+# What an interviewer might say to the candidate about themselves, after `_to_first_person`.
+_SAID_TO_THEM = re.compile(
+    r"\bhow old i am\b|\bwhere (?:i was|i am) (?:born|(?:originally |really )?from)\b"
+    r"|\bcongrat\w+ on (?:the|my|a) (?:\w+ )?(?:arrival|addition|engagement|marriage|wedding)\b"
+    r"|\bmy (?:\w+ )?(?:surgery|illness|pregnancy)\b(?! (?:rotation|unit|ward|floor|team|work))"
+    r"|\benglish my (?:first|native) language\b"
+    r"|\b(?:get|feel) (?:well|better) soon\b",
+    re.IGNORECASE,
+)
+_WORK_WITH_CHILDREN = re.compile(
+    r"\b(?:work\w*|teach\w*|taught|train\w*|treat\w*) (?:with |for )?(?:(?!my\b|the\b)\w+ )?"
+    r"(?:children|kids)\b",
+    re.IGNORECASE,
+)
+_PERSONS = [
+    (re.compile(r"\b(?:are you|you are|you['\u2019]re)\b", re.IGNORECASE), "i am"),
+    (re.compile(r"\b(?:were you|you were)\b", re.IGNORECASE), "i was"),
+    (re.compile(r"\byour\b", re.IGNORECASE), "my"),
+    (re.compile(r"\byou\b", re.IGNORECASE), "i"),
+]
+
+
+def speaks_of_protected(line: str) -> bool:
+    """`mentions_protected` for something said to the candidate: "your kids", "are you married"."""
+    line = _WORK_WITH_CHILDREN.sub("work", line)
+    for person, first in _PERSONS:
+        line = person.sub(first, line)
+    return mentions_protected(line) or bool(_SAID_TO_THEM.search(line))
+
 
 _BARE_CATEGORY = re.compile(
     r"(?:(?:race|ethnicity|gender|age|sex|religion|disability|nationality|origin|orientation|pay|"

@@ -1,6 +1,7 @@
 """Fixed lines, the greeting name, and keeping hidden client names out of what is said aloud."""
 
 import re
+from collections.abc import Callable
 from difflib import SequenceMatcher
 
 from app.interview.state import RoleView
@@ -66,12 +67,29 @@ def _asked(line: str) -> list[str]:
     return [" ".join(re.findall(r"[a-z0-9']+", p.lower())) for p in parts if count_questions(p)]
 
 
+_GENERAL = frozenset(
+    "the and for you your are was were have has had did does can could would what which when where "
+    "who how why that this with from one ever next role work tell about there into".split()
+)
+
+
+def _same_question(a: str, b: str) -> bool:
+    """Nearly the same words, or the same content words in another order. "What are you looking for"
+    and "what pay are you hoping for" look alike but share nothing that matters."""
+    ratio = SequenceMatcher(None, a, b).ratio()
+    x, y = ({w for w in q.split() if len(w) > 2 and w not in _GENERAL} for q in (a, b))
+    shared, least = len(x & y), min(len(x), len(y))
+    return (ratio >= 0.9 and (shared > 0 or a == b)) or (
+        least >= 4 and shared >= 0.8 * least and (ratio >= 0.7 or shared >= 5)
+    )
+
+
 def asked_before(reply: str, earlier: list[str]) -> str | None:
     """The earlier question that the reply asks again in nearly the same words."""
     before = [q for line in earlier for q in _asked(line)]
     for q in _asked(reply):
         for old in before:
-            if SequenceMatcher(None, q, old).ratio() >= 0.9:
+            if _same_question(q, old):
                 return old
     return None
 
@@ -83,13 +101,112 @@ _CLOSING = re.compile(
 )
 
 
+_JOIN = re.compile(
+    r",?\s+and\s+(?=(?:how|what|who|which|when|why|where|did|do|does|have|has|are|is|was|were|would|"
+    r"could|can)\b)",
+    re.IGNORECASE,
+)
+# The second half points back at the first: "how did you plan it", "what was your part".
+_POINTS_BACK = re.compile(
+    r"\b(?:it|its|that|this|they|them|their|those|these|there|ones?|your (?:own )?(?:part|role)|"
+    r"if so|first|then|cause|result|outcome|reason)\b",
+    re.IGNORECASE,
+)
+_COMMON = {"what", "which", "when", "where", "have", "your", "with", "about", "were", "would",
+           "could", "does", "from", "next", "role", "work", "want", "current", "used"}  # fmt: skip
+
+
+def _stems(text: str) -> set[str]:
+    return {w[:5] for w in re.findall(r"[a-z]{4,}", text.lower()) if w not in _COMMON}
+
+
+def joins_two_things(reply: str) -> bool:
+    """Whether one question asks for two different things. A second half about the same thing
+    passes, and so does the work authorization question."""
+    for part in _SPLIT.split(reply.replace("\u2019", "'")):
+        m = _JOIN.search(part)
+        if not m or not count_questions(part) or re.search(r"\bsponsor", part, re.IGNORECASE):
+            continue
+        first, second = part[: m.start()], part[m.end() :]
+        short = len(second.split()) <= 3  # "and what changed", "and what you did"
+        if not short and not _POINTS_BACK.search(second) and not _stems(first) & _stems(second):
+            return True
+    return False
+
+
+_WANTS_ROLES = re.compile(
+    r"\b(?:hear|hearing|know|learn|tell me|say|understand)\b[^.?!]{0,25}\b(?:about|what)\b"
+    r"[^.?!]{0,20}"
+    r"\b(?:the (?:role|job|position|opening|team)s?\b(?! of)|(?:you(?:'re| are) hiring|you have|"
+    r"you've got|is open)\b)"
+    r"|\bhear(?:ing)? what you (?:have|'ve got)\b|\bwhat you have (?:in mind|open|available)\b"
+    r"|\b(?:what|which) (?:kinds? of |sorts? of )?(?:roles|positions|jobs|openings)\b[^.!]*\?"
+    r"|\bwhat(?:'s| is| does) (?:the|this) (?:role|job|position)\b",
+    re.IGNORECASE,
+)
+
+
+def asks_about_roles(answer: str) -> bool:
+    """Whether the candidate asks what the roles are, or says they would like to hear it."""
+    return bool(_WANTS_ROLES.search(answer.replace("\u2019", "'")))
+
+
+def explains_roles(reply: str) -> bool:
+    return bool(re.search(r"\b(?:roles|openings|positions)\b", reply, re.IGNORECASE))
+
+
+_WANT = (
+    r"(?:want|like|enjoy|looking|interested|willing|open|prepared|keen)\b"
+    r"(?! to (?:be \w+ |\w+ly )?(?:over\w+|claim|guess|make|give|pretend|say|stretch|get|sound|"
+    r"mislead|quote|speak|go|invent|describe|put|commit|call)\b)"
+)
+_REFUSAL = re.compile(
+    rf"\b(?:don't|dont|do not|wouldn't|would not|never|no longer|not|didn't) "
+    rf"(?:\w+ ){{0,2}}?{_WANT}"
+    r"|\b(?:won't|wont|will not|can't|cannot|can not) (?:\w+ )?(?:relocate|move|commute|travel|do|"
+    r"work|take|go (?:back|on-?\s?site|into))\b"
+    r"|\bno interest\b|\bnot for me\b|\bremote[ -]only\b"
+    r"|\b(?:only|fully|strictly|has to be|must be) (?:\w+ )?remote\b"
+    r"|\brather not (?:do|work|manage|travel|move|relocate)\b|\baway from\b|\bdone with\b",
+    re.IGNORECASE,
+)
+
+
+def is_refusal(words: str) -> bool:
+    """Whether the words turn work or a place down, rather than say it was never done."""
+    return bool(_REFUSAL.search(words.replace("\u2019", "'")))
+
+
 def is_closing(reply: str) -> bool:
     """Whether the reply asks the last question of the call, about what was played back."""
     return bool(_CLOSING.search(reply.replace("\u2019", "'")))
 
 
+# "I can't name the client" holds back a name, not the work.
+_HOLDS_BACK_A_NAME = re.compile(
+    r"\b(?:can't|cant|cannot|can not|not able to|rather not|couldn't) (?:really )?"
+    r"(?:name|say|tell you|give you|mention|share|disclose) (?:who |which |the name of )*"
+    r"(?:the|our|my|that|their|any) (?:\w+ )?(?:client|customer|company|employer|vendor|name)s?\b",
+    re.IGNORECASE,
+)
+_STILL_ANSWERS = re.compile(r"\b(?:but|though|although|however|except)\b,?\s+([^.!?]+)", re.I)
+_NO_ANSWER = re.compile(
+    r"\bguess|\bnot sure\b|\bunsure\b|\bmake (?:it|one|something) up\b|\b(?:can|could|will) "
+    r"(?:look|check|find|send)\b",
+    re.IGNORECASE,
+)
+
+
 def cannot_say_more(answer: str) -> bool:
-    return bool(_CANNOT_SAY.search(answer.replace("\u2019", "'")))
+    """Whether the candidate has no more to say on it. "I don't have the exact number, but about
+    three hundred million rows" is an answer."""
+    text = _HOLDS_BACK_A_NAME.sub(" ", answer.replace("\u2019", "'"))
+    found = list(_CANNOT_SAY.finditer(text))
+    if not found:
+        return False
+    after = _STILL_ANSWERS.search(text, found[-1].end())
+    given = after.group(1) if after else ""
+    return len(given.split()) < 3 or bool(_NO_ANSWER.search(given))
 
 
 _TITLES = {"dr", "mr", "mrs", "ms", "miss", "mx", "prof", "professor", "sir"}
@@ -99,6 +216,16 @@ _CREDENTIALS = {
 }  # fmt: skip
 _NAME = re.compile(r"[^\W\d_]+(?:['\u2019-][^\W\d_]+)*")
 _SENTENCE = re.compile(r"\S.*?(?:[.!?]+[\"'\u2019\u201d)]*(?=\s+[\"'\u201c(]?[A-Z])|$)", re.DOTALL)
+
+
+def sentences(text: str) -> list[str]:
+    return [m.group().strip() for m in _SENTENCE.finditer(text)]
+
+
+def drop_sentences(text: str, bad: Callable[[str], bool]) -> str:
+    """The text without the sentences that `bad` finds; "" if what is left is still bad."""
+    kept = " ".join(s for s in sentences(text) if not bad(s))
+    return "" if bad(kept) else kept
 
 
 def next_neutral(last_line: str | None) -> int:

@@ -5,8 +5,9 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, field_validator, model_validator
 
+from app.interview.facts import AUTH_ANSWERED
 from app.roles.schemas import RoleCard
 
 Phase = Literal["opening", "narrowing", "depth", "close", "done"]
@@ -18,12 +19,27 @@ OPENING_TOPICS = (
     "availability",
     "work_authorization",
 )
+AUTH = "work_authorization"
 EMAIL = "email"  # an extra opening topic when the profile has none
 FACT_KEYS = (*OPENING_TOPICS, EMAIL)
 
 
 class InterviewFinishedError(ValueError):
     """The interview is over; no more answers are taken."""
+
+
+class Told(BaseModel):
+    """What the candidate said about one must-have, in a few words, so it is not asked again."""
+
+    note: str
+    has_done: bool
+
+
+class Reason(BaseModel):
+    """The candidate's words that speak against a role, and which of their answers they are from."""
+
+    answer: int
+    words: str
 
 
 class InterviewState(BaseModel):
@@ -50,6 +66,12 @@ class InterviewState(BaseModel):
     general_answers: int = 0  # answers given since no role was left in play
     must_haves_asked: list[str] = []  # "<role id>:<index of the must-have on the card>"
     last_asked: list[str] = []  # those the last reply asked about
+    closed: list[str] = []  # no further question: had its follow-up, or they cannot say more
+    answered: dict[str, Told] = {}  # must-haves the candidate has answered in full, same keys
+    drop_reasons: dict[str, list[Reason]] = {}  # role id -> what was said against it so far
+    restored_roles: list[UUID] = []  # brought back after a correction; the depth cut spares them
+    auth_half: bool = False  # a bare "yes and no": only sponsorship is still open
+    roles_explained: bool = False  # they asked what the roles are and were told
     ready_to_close: bool = False  # the model said so during depth
     open_question: bool = True  # the last question asked for more than a short fact
     followed_up: bool = False  # the last reply already followed up on a short answer
@@ -63,10 +85,33 @@ class InterviewState(BaseModel):
             return data | {"last_active_at": data["started_at"]}
         return data
 
+    @field_validator("facts")
+    @classmethod
+    def _forget_what_was_said(cls, facts: dict[str, str]) -> dict[str, str]:
+        """Older states hold what was understood about work authorization, at times wrongly."""
+        return facts | ({AUTH: AUTH_ANSWERED} if AUTH in facts else {})
+
 
 class Fact(BaseModel):
     key: str
     value: str
+
+
+class DropRole(BaseModel):
+    role: str
+    words: str  # the candidate's own, checked in code
+    refuses: bool  # they do not want the work or the location, rather than have not done it
+
+
+class RestoreRole(BaseModel):
+    role: str
+    words: str
+
+
+class AnsweredMustHave(BaseModel):
+    must_have: str
+    has_done: bool
+    note: str
 
 
 class TurnDecision(BaseModel):
@@ -80,7 +125,9 @@ class TurnDecision(BaseModel):
     topics_covered: list[str]
     topics_declined: list[str]
     facts: list[Fact]
-    drop_roles: list[str]
+    answered: list[AnsweredMustHave]
+    drop_roles: list[DropRole]
+    restore_roles: list[RestoreRole]
     nothing_more_on: list[str]
     improper_request: bool
     ask_about: str

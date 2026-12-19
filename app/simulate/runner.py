@@ -5,8 +5,11 @@ then scoring, all through the real services, in a throwaway database.
 """
 
 import json
+import logging
 import re
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -114,6 +117,7 @@ class RunResult:
     top_ok: bool = False
     top_tied: bool = False
     flags: list[tuple[str, object, object, bool]] = field(default_factory=list)
+    retries: list[str] = field(default_factory=list)  # the engine's log on second tries
     candidate_turns: int = 0
     misheard_quotes: int = 0  # evidence quotes that contain a speech-to-text slip
     minutes_reading: float = 0.0
@@ -150,6 +154,28 @@ async def build_world(
 
 
 # ---- one persona --------------------------------------------------------------------------------
+
+
+class _Retries(logging.Handler):
+    """Collects what the engine logs about second tries."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.lines: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if "second try" in (line := record.getMessage()):
+            self.lines.append(line)
+
+
+@contextmanager
+def retries_logged() -> Iterator[list[str]]:
+    handler, log = _Retries(), logging.getLogger("app.interview.engine")
+    log.addHandler(handler)
+    try:
+        yield handler.lines
+    finally:
+        log.removeHandler(handler)
 
 
 async def run_persona(
@@ -189,9 +215,11 @@ async def run_persona(
             answer = await player.reply(history, interview.id)
             before = set(InterviewState.model_validate(interview.state).roles_in_play)
             t0 = time.monotonic()
-            turn = await run_turn(
-                interview.id, answer, db=db, llm=interview_llm, embedder=embedder
-            )
+            with retries_logged() as tries:
+                turn = await run_turn(
+                    interview.id, answer, db=db, llm=interview_llm, embedder=embedder
+                )
+            result.retries += [f"line {2 * result.candidate_turns + 3}: {t}" for t in tries]
             took = time.monotonic() - t0
             await db.refresh(interview)
             result.candidate_turns += 1
@@ -382,6 +410,8 @@ def render_report(r: RunResult) -> str:
         out.append(f"evidence quotes that contain a misheard term: {r.misheard_quotes}")
     out.append("mechanical problems: " + ("none" if not r.problems else ""))
     out += [f"   - {x}" for x in r.problems]
+    out.append(f"second tries: {len(r.retries)}")
+    out += [f"   - {x}" for x in r.retries]
     out.append("hints for the recruiter read (by rule): " + ("none" if not r.hints else ""))
     out += [f"   - {x}" for x in r.hints]
     s = r.replies

@@ -134,6 +134,9 @@ class AnthropicLLM:
                 ) from err
         except LLMError:
             raise
+        except asyncio.CancelledError:  # the caller's own time was up
+            stop_reason = "cancelled"
+            raise
         except TimeoutError as err:
             stop_reason = "error:TimeoutError"
             raise LLMError(f"{purpose} model call took longer than {self.deadline_s} s") from err

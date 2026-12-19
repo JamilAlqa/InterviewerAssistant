@@ -36,13 +36,19 @@ def core_words(client_name: str) -> list[str]:
 
 
 def join_words(words: list[str], render: Callable[[str], str]) -> str:
-    """A pattern for the words in a row, however they are separated. "and" may be "&" or missing."""
+    """A pattern for the words in a row, however they are separated. "and" may be "&" or missing,
+    and the initials of "JP Morgan" may be written "J.P."."""
+
+    def one(w: str) -> str:
+        initials = len(words) > 1 and w.isalpha() and w.isupper() and len(w) in (2, 3)
+        return _SEP.join(render(ch) for ch in w) if initials else render(w)
+
     out = ""
     for i, w in enumerate(words):
         if w == "and":
             out += rf"(?:(?i:and|&){_SEP})?"
         else:
-            out += render(w) + (_SEP if i < len(words) - 1 else "")
+            out += one(w) + (_SEP if i < len(words) - 1 else "")
     return out
 
 

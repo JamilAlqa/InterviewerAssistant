@@ -12,7 +12,7 @@ from uuid import UUID
 
 from app.candidates.schemas import CandidateProfile
 from app.interview.facts import missing_location_part
-from app.interview.state import InterviewState, Line, RoleView
+from app.interview.state import AUTH, InterviewState, Line, RoleView
 from app.roles.names import drop_client_keywords, scrub_client_name
 
 PROMPT_PATH = Path(__file__).resolve().parent.parent / "llm" / "prompts" / "interviewer.md"
@@ -38,10 +38,11 @@ _MISSING = {
 }
 
 DROP_FIRST = (
-    "First look at the latest answer: if it says that they do not do the main work of a role, put "
-    "that role in drop_roles now, and ask about something another role needs. If their whole field "
-    "is a different one and they have done no data, software or AI work, put every role in "
-    "drop_roles now and ask about the person instead."
+    "First look at the latest answer: if it says that they do not do the main work of a role, or "
+    "do not want it, put that role in drop_roles now with their words, and ask about something "
+    "another role needs. One missing skill does not rule a role out. If their whole field is a "
+    "different one and they have done no data, software or AI work, put every role in drop_roles "
+    "now and ask about the person instead."
 )
 
 # Openers that carry nothing. One now and then is natural, one before every question is a tic.
@@ -75,12 +76,13 @@ PHASE_NOTES = {
     "close": (
         "Play back what you heard in one or two sentences, say that a recruiter reviews "
         "everything and follows up on next steps, and end by asking whether anything is wrong or "
-        "missing. Ask no other question, even if topics are left."
+        "missing. Ask no other question, even if topics are left. Leave out work authorization."
     ),
     "done": (
         "This is your last line. Acknowledge what was just said, including any correction, thank "
-        "them, and say goodbye. Ask nothing, give no opinion on their background, and leave out "
-        "citizenship, family, health and the like if they brought it up."
+        "them, and say goodbye. Ask nothing, do not list what they have not done, "
+        "give no opinion on their background, and leave out "
+        "work authorization, family, health and the like if they brought it up."
     ),
 }
 
@@ -134,8 +136,22 @@ def render_system(roles: list[RoleView]) -> str:
     return "\n".join(out) + "\n"
 
 
-def _background(profile: CandidateProfile, facts: dict[str, str]) -> str:
-    data = {"resume": profile.model_dump(), "said_so_far": facts}
+EXPLAIN_ROLES = (
+    "They want to hear about the roles. Begin with that: say that there are several open data and "
+    "AI roles and that this conversation helps the recruiter see which suit them, with a few words "
+    "on the kinds of work. Then ask your question."
+)
+
+
+def _background(
+    profile: CandidateProfile, state: InterviewState, keys: dict[str, str]
+) -> str:
+    told = {
+        label: f"{'has done it' if t.has_done else 'has not done it'}: {t.note}".rstrip(": ")
+        for label, key in keys.items()
+        if (t := state.answered.get(key))
+    }
+    data = {"resume": profile.model_dump(), "said_so_far": state.facts, "already_told": told}
     return (
         "<background_data>\n"
         + json.dumps(data, ensure_ascii=False, sort_keys=True)
@@ -153,6 +169,7 @@ def _operator_note(
     turns_left: int,
     minutes_left: int,
     last_line: str | None,
+    explain_roles: bool = False,
     correction: str = "",
 ) -> str:
     no_role = state.phase in ("narrowing", "depth") and not state.roles_in_play
@@ -163,7 +180,10 @@ def _operator_note(
         part = "first only where they are based"
         if missing:
             part = f"still missing: {_MISSING[missing]}"
-        left = [f"{t} ({part})" if t == "location_work_model" else t for t in topics_left]
+        parts = {"location_work_model": part}
+        if state.auth_half:
+            parts[AUTH] = "they said yes and no: ask once about sponsorship alone"
+        left = [f"{t} ({parts[t]})" if t in parts else t for t in topics_left]
         lines.append(f"Topics left: {', '.join(left)}")
         lines.append(
             "One of these may have been answered before: then send its fact now, and do not ask."
@@ -195,17 +215,38 @@ def _operator_note(
                 "each one whose main work they do not do. Keep one that was only a matter of place "
                 "or setup."
             )
+        if state.phase == "depth" and focus and not_asked[str(focus[0])]:
+            closest = scrub_hidden(by_id[focus[0]].card.title, roles)
+            lines.append(
+                f"{closest} is the closest so far. Ask about its must-haves first: "
+                f"{', '.join(not_asked[str(focus[0])])}."
+            )
+    if state.phase in ("narrowing", "depth"):
+        in_play = [r for r in roles if r.id in state.roles_in_play]
+        if once := [r.card.title for r in in_play if str(r.id) in state.drop_reasons]:
+            lines.append(
+                f"There is one statement against {scrub_hidden(', '.join(once), roles)} so far, "
+                "and it takes a second one. If the latest answer says that they do not do another "
+                "part of that work either, put it in drop_roles with those new words."
+            )
+        if out := [r.card.title for r in roles if r.id not in state.roles_in_play]:
+            lines.append(
+                f"No longer in play: {scrub_hidden(', '.join(out), roles)}. If the latest answer "
+                "takes back what spoke against one of them, put it in restore_roles."
+            )
     if state.phase == "depth" and len(state.roles_in_play) > len(focus):
         titles = ", ".join(scrub_hidden(by_id[rid].card.title, roles) for rid in focus)
         lines.append(f"Ask about one of: {titles}. List in drop_roles any role now ruled out.")
+    if explain_roles:
+        lines.append(EXPLAIN_ROLES)
     if short_note:
         lines.append(SHORT_NOTES[short_note])
     if state.phase not in ("close", "done"):
         lines.append(
             "If they asked you something, answer that first in one sentence. Otherwise go straight "
             'to your question, or put two or three neutral words before it, such as "Thanks." or '
-            '"Okay.", and no comment on the answer. Ask for one thing, and stop before '
-            'any "and how" or "and what".'
+            '"Okay.", and no comment on the answer or on which role it is for. '
+            'Ask for one thing, and stop before any "and how" or "and what".'
         )
         if last_line and _FILLER.match(last_line):
             lines.append(
@@ -236,7 +277,7 @@ def render_messages(
         {
             "role": "user",
             "content": [
-                {"type": "text", "text": _background(profile, state.facts)},
+                {"type": "text", "text": _background(profile, state, must_have_keys(roles))},
                 {"type": "text", "text": f"<answer>\n{candidate_text}\n</answer>"},
             ],
         }

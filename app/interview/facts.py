@@ -1,76 +1,99 @@
-"""Two opening facts that code checks or rewrites. Pure functions over the model's short phrases."""
+"""Two opening topics that code checks: whether work authorization was answered, and which half of
+the location is missing. Pure functions over text."""
 
 import re
 from typing import Literal
 
-_NOT = r"(?:\b(?:not|never|without)\b|n['\u2019]t\b|\b(?:do|does|would|wo|is|are)nt\b)"
+# All that is stored, whatever was said. Reading the answer is the scoring's work, from the
+# transcript: a pattern that reads "I can't work without sponsorship" wrongly does real harm.
+AUTH_ANSWERED = "answered, see the conversation"
+
 _SPONSOR = re.compile(r"\bsponsor\w*", re.IGNORECASE)
-# "no" only right before it: speech to text writes "no I would need sponsorship" without a comma.
-_NO_SPONSOR = re.compile(
-    rf"(?:{_NOT}(?:\s+(?!and\b|but\b|so\b|authori)\w+){{0,4}}?"
-    r"|\bno(?:\s+(?:visa|further|need for|need of))?)\s+sponsor\w*",
-    re.IGNORECASE,
-)
-_LATER = re.compile(
-    r"(?:\b(?:will|would|may|might)|['\u2019](?:ll|d))\s+(?:\w+\s+)?(?:need|require)|\blater\b",
-    re.IGNORECASE,
-)
-_NEEDS_VISA = re.compile(
-    r"\b(?:needs?|requires?|needing)\b[^.;]{0,40}\b(?:visa|transfer|petition)\b", re.IGNORECASE
-)
 _AUTHORIZED = re.compile(r"\bauthori[sz]ed\b", re.IGNORECASE)
-_NOT_AUTHORIZED = re.compile(
-    rf"{_NOT}(?:\s+\w+){{0,2}}?\s+authori[sz]ed\b|\bunauthori[sz]ed\b", re.IGNORECASE
-)
-
-
-_ON_AUTHORIZATION = re.compile(
-    r"authori[sz]|sponsor|\bvisas?\b|citizen|green\s?card|resident|work permit|"
-    r"\bneed (?:it|one|that)\b|\bh[\s-]?(?:1|one)[\s-]?b\b|\b(?:o\s?p\s?t|c\s?p\s?t|e\s?a\s?d)\b",
+_SENTENCE = re.compile(r"[^.!?]+[.!?]*")
+_ASKS_BACK = re.compile(
+    r"\W*(?:(?:sorry|well|um|uh|so|but|and|okay|ok|wait)\W+)*"
+    r"(?:what|how|why|which|who|when|can you|"
+    r"could you|do you|does|did you|is (?:that|it|this|there)|are you|(?:i am|i'm) not sure what|"
+    r"(?:i don't|i do not) (?:know|understand) what)\b",
     re.IGNORECASE,
 )
+# Words for the subject itself.
+_ON_SUBJECT = re.compile(
+    r"authori[sz]|sponsor|\bvisas?\b|citizen|green\s?card|\bresident\b|\bwork permit|"
+    r"\bh[\s-]*(?:1|one)[\s-]*b\b|\b(?:o\s?p\s?t|c\s?p\s?t|e\s?a\s?d)\b",
+    re.IGNORECASE,
+)
+# What is an answer only right after the question: "Yes I am", "I'd need it", "born here".
+_IN_REPLY = re.compile(
+    r"^\W*(?:(?:uh|um|well|so|oh|honestly|okay|ok|sure)\W+)*"
+    r"(?:yes|yeah|yep|yup|no|nope|nah|neither|nothing|currently|not (?:at|now|yet|right|currently)|"
+    r"both|correct|absolutely|of course|i am|i'm (?:good|fine|all set)|i do|i don't|i would|"
+    r"i will)\b"
+    r"|\bneed (?:it|one|that)\b|\bborn\b|\bpassport\b|\beligible\b|\blegal\w*\b|\bpermit\b|"
+    r"\bpapers\b|\ball set\b|\bgood to go\b|\bno (?:issues?|restrictions?|problems?)\b|"
+    r"\btransfer\b|\bright to work\b|\bwork here\b|\bimmigra\w+|\bnaturali[sz]ed\b|"
+    r"\b(?:t\s?n|f[\s-]?(?:1|one)|j[\s-]?(?:1|one)|l[\s-]?(?:1|one)|stem)\b",
+    re.IGNORECASE,
+)
+_YES_AND_NO = re.compile(
+    r"\W*(?:(?:well|um|uh|so|oh|honestly|kind of|sort of)\W+)*"
+    r"(?:yes|yeah|yep)\W+(?:and\W+|but\W+)?(?:no|nope)\W*",
+    re.IGNORECASE,
+)
+
+
+def _statements(text: str) -> str:
+    """The text without its questions: those with a question mark, and those speech to text wrote
+    without one."""
+    text = text.replace("\u2019", "'")
+    parts = [m.group().strip() for m in _SENTENCE.finditer(text)]
+    return " ".join(p for p in parts if p and not p.endswith("?") and not _ASKS_BACK.match(p))
 
 
 def asks_authorization(line: str | None) -> bool:
-    return bool(line and _SPONSOR.search(line) and _AUTHORIZED.search(line) and "?" in line)
+    """Whether the line puts the one work authorization question, with both halves."""
+    return bool(line and "?" in line and _SPONSOR.search(line) and _AUTHORIZED.search(line))
 
 
-def answers_authorization(text: str) -> bool:
-    """Whether an answer to that question speaks to it. A question back does not."""
-    return bool(_ON_AUTHORIZATION.search(text)) and not text.rstrip().endswith("?")
+def asks_about_authorization(line: str | None) -> bool:
+    """Whether the line asks anything about it, such as sponsorship alone."""
+    return bool(line and "?" in line and (_SPONSOR.search(line) or _AUTHORIZED.search(line)))
 
 
-_HEDGE = re.compile(
-    r"\b(?:not sure|unsure|maybe|perhaps|depends|i think|i guess|don['\u2019]?t know|if i)\b",
+def read_authorization(answer: str) -> Literal["answered", "half"] | None:
+    """What an answer to that question amounts to: "half" is a bare "yes and no", which leaves open
+    which of the two it was. A question back, or another subject, is no answer."""
+    said = _statements(answer)
+    if _YES_AND_NO.fullmatch(said):
+        return "half"
+    return "answered" if _ON_SUBJECT.search(said) or _IN_REPLY.search(said) else None
+
+
+def short_statement(answer: str) -> bool:
+    """A few words that are no question, such as "Sure am.": what the model takes for an answer
+    right after the question then is one."""
+    return 0 < len(_statements(answer).split()) <= 5
+
+
+def speaks_of_authorization(text: str) -> bool:
+    """Whether a candidate's line says something about it without having been asked."""
+    return bool(_ON_SUBJECT.search(_statements(text)))
+
+
+_TELLS = re.compile(r"sponsor|\bauthori[sz]|\bwork permit", re.IGNORECASE)
+_LEFT_TO_RECRUITER = re.compile(
+    r"\brecruiter\b.*\b(?:see|has|have|look|review|read|get)s?\b.*\bwork authori[sz]ation\b",
     re.IGNORECASE,
 )
 
 
-def own_auth_fact(answer: str) -> str:
-    """`auth_fact` of the candidate's own answer; "" when they are not sure themselves."""
-    if _HEDGE.search(answer):
-        return ""
-    # Next to the question, "it" is sponsorship.
-    return auth_fact(re.sub(r"\bneed (?:it|one|that)\b", "need sponsorship", answer))
-
-
-def auth_fact(said: str) -> str:
-    """What was said about working in the US, as one or two fixed phrases; "" if it is none of them.
-
-    The words themselves are never kept: they name citizenship or a visa, in more spellings than a
-    pattern can remove ("H one B", "O P T").
-    """
-    out = []
-    if _NOT_AUTHORIZED.search(said):
-        out.append("not authorized to work in the US")
-    elif _AUTHORIZED.search(said):
-        out.append("authorized to work in the US")
-    denied = _NO_SPONSOR.search(said)
-    if denied and not _LATER.search(said[denied.end() :]):
-        out.append("no sponsorship needed")
-    elif _SPONSOR.search(said) or _NEEDS_VISA.search(said):
-        out.append("needs sponsorship")
-    return ", ".join(out)
+def tells_authorization(sentence: str) -> bool:
+    """Whether a closing sentence says more on it than that the recruiter will see the answer."""
+    if not _TELLS.search(sentence):
+        return False
+    plain = _LEFT_TO_RECRUITER.search(sentence)
+    return not plain or bool(re.search(r"sponsor|authori[sz]ed|\bnot?\b|\bneed", sentence, re.I))
 
 
 _SETUP = re.compile(
