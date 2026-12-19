@@ -166,7 +166,7 @@ their current one; an empty end is unknown.
   the one thing those words speak against: "place" when they will not live or go where the role is,
   "setup" when they will not work remote, hybrid or onsite as it needs, or the label of one
   must-have of that role that they have not done or do not want, or "field" when they say that they
-  have done no data, software or AI work at all, as in "I've never worked in tech". With "field",
+  have done no data, software or AI work at all, as in "I've never worked in tech". Studies, a bootcamp or own projects in data or software count as such work, so "field" is not used then. With "field",
   list every role. The first must-have of each role is
   its main work, and a role is out when that is denied. One missing tool is no reason, and neither
   is a wish that has nothing to do with the role. When unsure, keep it.

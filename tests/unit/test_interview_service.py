@@ -547,3 +547,74 @@ async def test_an_interview_without_any_role_left_ends_politely(session, broken)
     await session.refresh(interview)
     assert phases == ["close", "done"] and interview.status == "completed"
     assert len(await turns_of(session, interview.id)) == 5
+
+
+# --- fix round 4: a failed save, NUL characters, a role card that does not validate ---
+
+
+async def test_a_failed_save_is_logged_with_its_traceback_and_raised(session, monkeypatch, caplog):
+    cand, _ = await seed(session)
+    interview, _ = await start_interview(session, cand.id, FakeEmbedder())
+
+    async def boom(*a, **kw):
+        raise RuntimeError("the disk is full")
+
+    monkeypatch.setattr(session, "flush", boom)
+    with caplog.at_level("ERROR"), pytest.raises(RuntimeError, match="disk is full"):
+        await run_turn(interview.id, "I ran it", db=session, llm=FakeLLM([decision("Who?")]),
+                       embedder=FakeEmbedder())  # fmt: skip
+    errors = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert errors and errors[0].exc_info and "disk is full" in caplog.text
+
+
+async def test_nul_characters_are_removed_before_anything_uses_the_answer(session):
+    cand, _ = await seed(session)
+    interview, _ = await start_interview(session, cand.id, FakeEmbedder())
+    llm = FakeLLM([decision("Who used it?")])
+    await run_turn(interview.id, "I ran\x00 it\x00", db=session, llm=llm, embedder=FakeEmbedder())
+    rows = await turns_of(session, interview.id)
+    assert rows[1].text == "I ran it"
+    assert "\x00" not in str(llm.calls[0]["messages"])
+
+
+async def test_an_answer_of_nothing_but_nul_is_empty(session):
+    cand, _ = await seed(session)
+    interview, _ = await start_interview(session, cand.id, FakeEmbedder())
+    with pytest.raises(InvalidAnswerError):
+        await run_turn(interview.id, "\x00\x00", db=session, llm=FakeLLM([]),
+                       embedder=FakeEmbedder())  # fmt: skip
+    assert len(await turns_of(session, interview.id)) == 1
+
+
+async def test_a_role_card_that_does_not_validate_is_a_missing_role(session):
+    cand, roles = await seed(session, n_roles=3)
+    interview, _ = await start_interview(session, cand.id, FakeEmbedder())
+    roles[0].card = {"title": "no other fields"}
+    await session.commit()
+    turn = await run_turn(interview.id, "I ran it", db=session, llm=FakeLLM([decision("Who?")]),
+                          embedder=FakeEmbedder())  # fmt: skip
+    assert turn.text == "Who?"
+    await session.refresh(interview)
+    assert roles[0].id not in InterviewState.model_validate(interview.state).role_ids
+
+
+async def test_an_interview_whose_every_card_is_broken_ends_politely(session):
+    cand, roles = await seed(session)
+    interview, _ = await start_interview(session, cand.id, FakeEmbedder())
+    for r in roles:
+        r.card = {"title": "broken"}
+    await session.commit()
+    phases = [
+        (await run_turn(interview.id, "I ran it", db=session, llm=FakeLLM([]),
+                        embedder=FakeEmbedder())).phase  # fmt: skip
+        for _ in range(2)
+    ]
+    assert phases == ["close", "done"]
+
+
+async def test_start_leaves_out_a_role_whose_card_does_not_validate(session):
+    cand, roles = await seed(session, n_roles=2)
+    roles[0].card = {"title": "broken"}
+    await session.commit()
+    interview, _ = await start_interview(session, cand.id, FakeEmbedder())
+    assert InterviewState.model_validate(interview.state).role_ids == [roles[1].id]

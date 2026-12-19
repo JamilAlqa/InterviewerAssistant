@@ -397,7 +397,9 @@ async def test_the_last_role_can_come_back_too():
      "When did you graduate from high school?", "Being a single parent sounds hard.",
      "What were you paid in your previous job?", "How much does your current job pay?",
      "What's your total comp in your current role?", "What is your salary right now?",
-     "What was your pay at Acme?", "What does your job pay now?"],
+     "What was your pay at Acme?", "What does your job pay now?",
+     "What are you making at the moment?", "Can you tell me what you make today?",
+     "What is your compensation like at the moment?", "What are you being paid now?"],
 )  # fmt: skip
 def test_a_protected_topic_is_found_in_a_spoken_line(line):
     assert speaks_of_protected(line)
@@ -427,7 +429,8 @@ def test_a_protected_topic_is_found_in_a_spoken_line(line):
      "How much would your ideal job pay?", "What salary range would you like next?",
      "How much does your company pay for cloud each month?",
      "What was your pay model predicting?",
-     "Was the bug born in that release?", "What would a company have to pay you to move?"],
+     "Was the bug born in that release?", "What would a company have to pay you to move?",
+     "What was your base layer in dbt?", "What pay are you hoping for in your next role?"],
 )  # fmt: skip
 def test_ordinary_talk_is_not_taken_for_a_protected_topic(line):
     assert not speaks_of_protected(line)

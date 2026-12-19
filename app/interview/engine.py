@@ -221,6 +221,7 @@ class InterviewEngine:
         if self._wants_roles(candidate_text, next_state.phase) and explains_roles(text):
             next_state.roles_explained = True
         own_work = self._own_work(next_state)
+        next_state.last_own_work = own_work and as_written
         self._apply(decision, next_state, candidate_text)
         next_state.unnamed = (
             as_written
@@ -302,6 +303,9 @@ class InterviewEngine:
                 "active_seconds": self.state.active_seconds + min(max(gap, 0.0), MAX_EXCHANGE_S),
                 "last_active_at": now,
                 "depth_answers": s.depth_answers + (s.phase == "depth"),
+                "own_work_answers": s.own_work_answers
+                + (s.phase == "narrowing" and s.last_own_work),
+                "last_own_work": False,
                 "general_answers": s.general_answers
                 + (not s.roles_in_play and s.phase != "opening"),
             }
@@ -395,7 +399,12 @@ class InterviewEngine:
         finished = not closest or str(closest[0]) not in self._askable(s)
         if s.phase != "depth" or not (finished or self._all_asked(s, closest)):
             return False
-        return s.depth_answers >= MIN_DEPTH_ANSWERS
+        return self._enough_answers(s)
+
+    @staticmethod
+    def _enough_answers(s: InterviewState) -> bool:
+        """The minimum of four: answers in depth, and to own-work questions in narrowing."""
+        return s.depth_answers + s.own_work_answers >= MIN_DEPTH_ANSWERS
 
     def _next_phase(self) -> Phase:
         s = self.state
@@ -406,7 +415,7 @@ class InterviewEngine:
         if not s.roles_in_play and not (s.phase == "opening" and self._opening_goes_on()):
             return "close" if s.general_answers >= GENERAL_ANSWERS else "depth"
         if s.phase == "depth":
-            finished = s.depth_answers >= MIN_DEPTH_ANSWERS and not self._open(s)
+            finished = self._enough_answers(s) and not self._open(s)
             over = s.depth_answers >= MAX_DEPTH_ANSWERS or finished
             return "close" if over or (s.ready_to_close and self._may_close(s)) else "depth"
         if s.phase == "opening" and self._opening_goes_on():
@@ -573,7 +582,7 @@ class InterviewEngine:
         repeated failures end in a close."""
         failures = self.state.failures + 1
         update: dict = {"failures": failures, "open_question": True, "followed_up": False,
-                        "last_asked": []}  # fmt: skip
+                        "last_asked": [], "last_own_work": False}  # fmt: skip
         if phase == "done":
             text = FALLBACK_GOODBYE
         elif phase == "close" or failures >= MAX_FAILURES:
@@ -598,7 +607,9 @@ class InterviewEngine:
         ]
         answered = {*complete, *state.withheld_topics}
         both_halves = complete & {LOCATION}
+        # An address is only stored when it is one, so it needs no word from the model either.
         covered = (answered & {*claimed, AUTH}) | both_halves | set(state.declined_topics)
+        covered |= complete & {EMAIL}
         state.covered_topics += [
             t for t in FACT_KEYS if t in covered and t not in state.covered_topics
         ]

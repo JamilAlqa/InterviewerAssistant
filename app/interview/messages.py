@@ -50,13 +50,17 @@ DROP_FIRST = (
 )
 ASK_ANOTHER = "After a role is dropped, ask about something another role needs."
 OWN_WORK = (
-    "This question is about their own work, not about what a role needs. Ask for one new concrete "
-    "detail of work they have already told you about, or of a job in their resume: what they did "
-    "in it themselves, how it worked, why it was done that way, who used it, what changed after "
-    "it. Keep it broad enough to answer from memory: not the one hardest case, error or question. "
-    "Ask \"what\" or \"how\", never whether they have done something else. Leave the other "
+    "This question is about their own work, not about what a role needs. Pick one piece of work "
+    "they have told you about, or a job in their resume, and ask one thing about it that anyone "
+    "who did that work can answer from memory, such as what they did in it themselves, how it "
+    "works, who it is for, how they notice that something is wrong, or what changed once it was "
+    "in use. Choose one of these, a different kind than last time, and leave the others out: the "
+    'question has one question word and no second half after "and". Do not ask for the hardest, '
+    "first, last or most frequent case, or what they made from scratch: people cannot call those "
+    "up on a phone call. Never ask whether they have done something else, and leave the other "
     "must-haves for later, whatever the instructions say about this part of the call. "
-    "must_haves_asked stays empty, unless the detail shows a must-have of the role that is closest."
+    "must_haves_asked stays empty, unless the detail shows a must-have of the role that is "
+    "closest."
 )
 OTHER_WORK = (
     "Your last question was about their own work too. Take another piece of work now, or another "
@@ -70,10 +74,12 @@ _FILLER = re.compile(
     re.IGNORECASE,
 )
 
+_COVER = "Cover the topics left, one at a time, in whatever order follows from what was said."
+
 PHASE_NOTES = {
     "opening": (
-        "Cover the topics left, one at a time, in whatever order follows from what was said. If "
-        "the last message covers the final topic, go on with a question about their work instead."
+        f"{_COVER} If the last message covers the final topic, go on with a question about their "
+        "work instead."
     ),
     "narrowing": (
         "Find out which direction fits. Pick something that some of the roles below need and the "
@@ -102,6 +108,12 @@ PHASE_NOTES = {
         "even a correction: it is all in the conversation. Ask nothing."
     ),
 }
+
+
+OPENING_NO_ROLE = (
+    f"{_COVER} If the last message covers the final topic, this goes for your question: "
+    f"{PHASE_NOTES['no_role']}"
+)
 
 
 def scrub_hidden(text: str, roles: list[RoleView]) -> str:
@@ -195,6 +207,8 @@ def _operator_note(
 ) -> str:
     no_role = state.phase in ("narrowing", "depth") and not state.roles_in_play
     about = PHASE_NOTES["no_role" if no_role else state.phase]
+    if state.phase == "opening" and not state.roles_in_play:
+        about = OPENING_NO_ROLE
     lines = [f"Phase: {state.phase}", OWN_WORK if own_work else about]
     if own_work and not state.last_asked and not state.unnamed:
         lines.append(OTHER_WORK)

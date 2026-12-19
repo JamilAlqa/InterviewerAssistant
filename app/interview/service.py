@@ -73,6 +73,16 @@ class _NoModel:
         raise AssertionError("the opening must not call the model")
 
 
+def _with_card(role: Role) -> tuple[Role, RoleCard | None]:
+    """The role and its validated card; a card that does not validate is the same as a missing
+    role: it is left out, and the interview goes on without it."""
+    try:
+        return role, RoleCard.model_validate(role.card)
+    except ValidationError as err:
+        log.error("the card of role %s does not validate: %d errors", role.id, err.error_count())
+        return role, None
+
+
 async def _role_views(db: AsyncSession, *where) -> list[RoleView]:
     roles = (await db.scalars(select(Role).where(*where).order_by(Role.id))).all()
     vecs: dict[UUID, list[list[float]]] = {r.id: [] for r in roles}
@@ -87,13 +97,14 @@ async def _role_views(db: AsyncSession, *where) -> list[RoleView]:
         vecs[role_id].append(list(vec))
     return [
         RoleView(
-            id=r.id,
-            card=RoleCard.model_validate(r.card),
-            client_name=r.client_name,
-            is_public=r.is_public,
-            must_have_vecs=vecs[r.id],
+            id=role.id,
+            card=card,
+            client_name=role.client_name,
+            is_public=role.is_public,
+            must_have_vecs=vecs[role.id],
         )
-        for r in roles
+        for role, card in map(_with_card, roles)
+        if card is not None
     ]
 
 
@@ -274,6 +285,7 @@ async def run_turn(
     number of the last turn the candidate saw; if there is a newer one, StaleAnswerError is raised.
     A refused answer rolls the session back.
     """
+    text = text.replace("\x00", "")  # Postgres refuses it in text
     if not text.strip():
         raise InvalidAnswerError("the answer is empty")
     if len(text) > MAX_ANSWER_CHARS:
@@ -312,6 +324,15 @@ async def run_turn(
     turn = await engine.respond(text)
     replied = datetime.now(UTC)
 
+    try:
+        await _save(db, interview, candidate, engine, turn, text, last, received, replied)
+    except Exception:
+        log.exception("could not save the exchange of interview %s", interview.id)
+        raise
+    return turn
+
+
+async def _save(db, interview, candidate, engine, turn, text, last, received, replied) -> None:
     answer = TurnRow(
         interview_id=interview.id,
         n=last.n + 1,
@@ -353,4 +374,3 @@ async def run_turn(
         if not candidate.email and EMAIL in engine.state.facts:
             candidate.email = engine.state.facts[EMAIL]
     await db.commit()
-    return turn

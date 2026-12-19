@@ -252,7 +252,7 @@ async def test_a_closing_reply_counts_when_every_must_have_was_asked():
 
 
 async def test_a_closing_reply_in_the_opening_changes_nothing():
-    eng, _ = make([decision(CLOSING)])
+    eng, _ = make([decision(CLOSING)] * 2)  # it is a fault, so the model is asked once more
     assert (await eng.respond(LONG)).phase == "opening"
 
 

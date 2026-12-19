@@ -60,6 +60,8 @@ class InterviewState(BaseModel):
     general_answers: int = 0  # answers given since no role was left in play
     must_haves_asked: list[str] = []  # "<role id>:<index of the must-have on the card>"
     last_asked: list[str] = []  # those the last reply asked about
+    last_own_work: bool = False  # the last question was about their own work
+    own_work_answers: int = 0  # answers to such questions in narrowing; they count toward depth
     unnamed: bool = False  # it should have named one, and did not
     closed: list[str] = []  # no further question: had its follow-up, or they cannot say more
     answered: dict[str, Told] = {}  # must-haves the candidate has answered in full, same keys

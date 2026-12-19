@@ -221,21 +221,26 @@ _SAID_TO_THEM = re.compile(
 # The same on the line as it is said. "Make" needs a sign that it is money: "what do you make there"
 # may be about the work.
 _WHEN = r"(?=\W*$| (?:right )?now\b| today| currently| a (?:year|month)| an hour| per | there| at )"
-_OWN_PAY = r"(?:comp|compensation|salary|pay|income|base|wages?)\b"
+_OWN_PAY = (  # "base" alone is pay only at the end of the question: not "base layer"
+    r"(?:comp|compensation|salary|pay|income|wages?|"
+    r"base(?=\W*$| (?:right |now|today|currently|at |in |with |there)))\b"
+)
+_MOMENT = r"(?:(?:right )?now|today|currently|at the moment|at present|these days)"
 _ASKS_THEM = re.compile(
     r"\bwhat (?:do|did|are|were) you (?:currently )?earn(?:ing)?\b"
     r"|\bhow much (?:do|did|are|were) you (?:currently )?(?:earn\w*|getting paid|get paid|paid)\b"
     r"|\bhow much (?:do|did|are|were) you (?:currently )?mak(?:e|ing)" + _WHEN
-    + r"|\bwhat (?:do|are) you (?:currently )?mak(?:e|ing)(?= (?:right now|now|today|a year)\W*$)"
+    + r"|\bwhat (?:(?:do|are) )?you (?:currently )?mak(?:e|ing)(?= (?:" + _MOMENT
+    + r"|a year)\W*$)"
     r"|\b(?:do|does|did|is|was|were|are|they|job|employer|company) "
     r"(?:they )?pa(?:y|ys|id|ying) you\b"
     r"|\b(?:do|does|did|is|was) (?:your|the|that|they) (?:\w+ ){0,3}pay(?:ing)? you\b"
-    r"|\bwhat (?:do|did|are|were) you (?:currently )?(?:getting |get )?paid\b"
+    r"|\bwhat (?:do|did|are|were) you (?:currently )?(?:being |getting |get )?paid\b"
     r"|\b(?:do|does|did) your (?:(?:current|last|previous|former|present|old) )?"
     r"(?:job|role|position|employer|company) pay\b"
     r"(?=\W*$| you\b| (?:right )?now\b| today| currently)"
     r"|\b(?:what is|what['\u2019]s|how much is) your (?:(?:base|total|annual|current) )?" + _OWN_PAY
-    + r"(?=\W*$| (?:right )?now\b| today| currently| (?:in|at|with) your (?!next|new|ideal|future))"
+    + r"(?=\W*$| (?:like )?" + _MOMENT + r"| (?:in|at|with) your (?!next|new|ideal|future))"
     r"|\bwhat was your (?:(?:base|total|annual) )?" + _OWN_PAY
     + r"(?! (?:model|tool|system|report|dashboard|pipeline|service|expect\w*|data|project)s?\b)"
     r"|\bchemo\b|\b(?:need|require) any (?:\w+ )?accommodations?\b"

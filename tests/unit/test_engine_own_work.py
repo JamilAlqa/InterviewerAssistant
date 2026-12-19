@@ -33,7 +33,7 @@ async def test_after_a_question_for_another_role_the_next_is_about_their_own_wor
     assert (await eng.respond(NO)).text == "What did that tool replace?"
     assert len(llm.calls) == 1  # no must-have is needed for that question
     told_ = note(llm)
-    assert "their own work" in told_ and "new concrete detail" in told_
+    assert "their own work" in told_ and "ask one thing about it" in told_
     assert "Open must-haves" not in told_ and "Not asked about yet" not in told_
     assert "direction fits" not in told_ and "Take one must-have" not in told_
     assert "another role needs" not in told_ and "Ask about its must-haves" not in told_
