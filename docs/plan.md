@@ -287,8 +287,8 @@ async def score_interview(interview_id: UUID, llm: LLMClient, db: AsyncSession) 
 ```
 
 Rules the code enforces, whatever the model says:
-- The phase moves from `opening` to `narrowing` only when all six `OPENING_TOPICS` are covered.
-- `roles_in_play` only shrinks and never below one.
+- The phase moves from `opening` to `narrowing` when all six `OPENING_TOPICS` are covered, or after 12 answers; what is still missing then is left for the recruiter.
+- `roles_in_play` shrinks on the candidate's own words and can reach zero; a correction can bring a role back.
 - At 30 candidate turns or 20 minutes the phase is forced to `close`.
 - `trend_scores`: for each role, the mean over its must-haves of the highest cosine similarity between that requirement's vector and any candidate chunk. Recomputed after the resume and after every answer, saved to `trend_points`, and passed to the model as a note with the next turn.
 - `verify_quote`: true only if the quote, with case and whitespace normalized, appears in the source text. A verdict of "met" or "contradicted" whose quote fails becomes "unknown".
