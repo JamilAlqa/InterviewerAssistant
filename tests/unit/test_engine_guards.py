@@ -12,7 +12,7 @@ from app.interview.protected import speaks_of_protected
 from app.interview.spoken import FALLBACK_GOODBYE, FALLBACKS
 from app.interview.state import OPENING_TOPICS, InterviewState, Line, TurnDecision
 from app.llm.client import LLMError
-from tests.unit.interview_helpers import covers, decision, role_ids, unit
+from tests.unit.interview_helpers import asked_all, covers, decision, role_ids, unit
 from tests.unit.test_engine import BrokenEmbedder, make, note, state_in, views
 
 IDS = [str(i) for i in role_ids(6)]
@@ -25,37 +25,31 @@ def says(text):
     return [Line(speaker="interviewer", text=text)]
 
 
+def open_line(llm):
+    return next(x for x in note(llm).splitlines() if x.startswith("Open must-haves"))
+
+
+def told(label, text="runs forty DAGs", has_done=True):
+    return [{"must_have": label, "has_done": has_done, "note": text}]
+
+
 def left(llm):
     return next(x for x in note(llm).splitlines() if x.startswith("Topics left"))
 
 
-# --- 1. work authorization: only that it was answered ---
-
-REAL_ANSWERS = [
-    "I can't work without sponsorship.",
-    "My wife needs sponsorship but I'm a citizen.",
-    "I'm authorized to work in Canada, not the US.",
-    "Yes I am, and no I won't.",
-    "No, I'd need it, I'm on an H one B.",
-    "I'm on O P T until June.",
-    "Yes.",
-    "Nope, all good on that front.",
-    "I'm a permanent resident, so I'm fine. Is that a problem?",
-    "I'm not sure I'd need sponsorship.",
-    "Nothing needed there.",
-    "Currently yes, but it runs out.",
-    "Not at the moment.",
-    "I have a work permit through my spouse.",
-]
+# --- 1. work authorization: the model says whether it was answered, code counts the questions ---
 
 
-@pytest.mark.parametrize("answer", REAL_ANSWERS)
-@pytest.mark.parametrize("sent", [None, "no sponsorship needed", "US citizen"])
-async def test_any_real_answer_is_noted_without_what_was_said(answer, sent):
-    told = {AUTH: sent} if sent else {}
-    eng, llm = make([decision(facts=told), decision()], history=says(ASKED))
+@pytest.mark.parametrize(
+    "answer",
+    ["I can't work without sponsorship.", "Yes I am, and no I won't.",
+     "You'd have to file paperwork for me.", "I'm a citizen, why do you ask?",
+     "I've lived here my whole life.", "There's nothing you'd need to do."],
+)  # fmt: skip
+async def test_answered_is_stored_without_what_was_said(answer):
+    d = decision(work_authorization="answered", facts={AUTH: "needs sponsorship"})
+    eng, llm = make([d, decision()], history=says(ASKED))
     await eng.respond(answer)
-    assert AUTH not in left(llm)
     assert eng.state.facts == {AUTH: facts.AUTH_ANSWERED}
     assert eng.state.covered_topics == [AUTH]
     await eng.respond(LONG)
@@ -69,57 +63,87 @@ def test_the_stored_phrase_says_nothing_about_the_answer():
 
 @pytest.mark.parametrize(
     "said",
-    ["What do you mean by sponsorship?", "what does sponsorship mean exactly",
-     "I build data pipelines, mostly in Spark.", "Sorry, could you repeat that?"],
+    ["I don't understand the question", "Yeah the audio cut out", "I need one minute",
+     "Yes, sorry, can I go back to the pay question first", "I do mostly Spark work"],
 )  # fmt: skip
-async def test_a_question_back_or_another_subject_does_not_cover_it(said):
-    eng, llm = make([decision(facts={AUTH: "needs sponsorship"}), decision()], history=says(ASKED))
-    await eng.respond(said)
-    assert eng.state.covered_topics == [] and AUTH not in eng.state.facts
-    await eng.respond(LONG)
-    assert AUTH in left(llm)
-
-
-async def test_a_volunteered_answer_counts_when_the_model_says_so():
-    d = decision(topics_covered=[AUTH], facts={AUTH: "US citizen"})
-    eng, _ = make([d], history=says("Where are you based?"))
-    await eng.respond("Denver, and I'm a citizen so I don't need sponsorship.")
-    assert eng.state.facts == {AUTH: facts.AUTH_ANSWERED}
-    eng, _ = make([d], history=says("What did you build?"))
-    await eng.respond("Pipelines for a claims team.")  # nothing about it: the model made it up
-    assert eng.state.facts == {} and eng.state.covered_topics == []
-
-
-async def test_a_short_answer_in_words_code_does_not_know_counts_when_the_model_says_so():
-    for told, covered in (({AUTH: "answered"}, [AUTH]), ({}, [])):
-        eng, _ = make([decision(facts=told)], history=says(ASKED))
-        await eng.respond("Sure am.")
-        assert eng.state.covered_topics == covered
-
-
-@pytest.mark.parametrize("answer", ["Yes, and no.", "Well, yes and no.", "Yes. No."])
-async def test_yes_and_no_gets_one_question_about_sponsorship_alone(answer):
-    alone = "Would you need sponsorship to work in the US?"
-    eng, llm = make([decision(alone), decision(), decision()], history=says(ASKED))
-    assert (await eng.respond(answer)).text == alone
-    assert "sponsorship alone" in note(llm)
-    assert eng.state.covered_topics == []
-    await eng.respond(answer)  # no clearer: it was answered, and that is the end of it
+async def test_not_answered_leaves_it_open_for_one_more_question(said):
+    """Code read "yes" or "I do" as an answer, closed the topic and cut the second question."""
+    d = decision(ASKED, work_authorization="not_answered", answers_last_question=False,
+                 facts={AUTH: "answered"}, topics_covered=[AUTH])  # fmt: skip
+    eng, llm = make([d, decision(work_authorization="answered"), decision()], history=says(ASKED))
+    assert (await eng.respond(said)).text == ASKED
+    assert len(llm.calls) == 1
+    assert eng.state.covered_topics == [] and eng.state.facts == {}
+    await eng.respond("I am, and no.")
     assert eng.state.covered_topics == [AUTH]
+
+
+async def test_after_two_questions_it_is_left_for_the_recruiter():
+    asks = decision(ASKED, work_authorization="not_answered", answers_last_question=False)
+    eng, llm = make([asks, asks, asks, decision()], history=says(ASKED))
+    assert (await eng.respond("Sorry?")).text == ASKED
+    turn = await eng.respond("The line is bad")
+    assert "sponsorship" not in turn.text and turn.text.count("?") == 1
     assert AUTH not in left(llm)
+    assert eng.state.facts == {} and eng.state.declined_topics == []
+    assert eng.state.covered_topics == []  # visibly unanswered
 
 
-async def test_the_question_is_never_put_twice_even_if_both_tries_ask_it():
-    eng, llm = make([decision(ASKED), decision(f"Okay. {ASKED}")], history=says(ASKED))
+async def test_answered_counts_only_once_it_was_asked():
+    d = decision(work_authorization="answered", topics_covered=[AUTH], topics_declined=[AUTH])
+    for line in ("Where are you based?", "Who authorized changes to the production cluster?"):
+        eng, llm = make([d, decision()], history=says(line))
+        await eng.respond("Denver, and I'm a citizen.")
+        assert eng.state.covered_topics == [] and eng.state.facts == {}
+        await eng.respond(LONG)
+        assert AUTH in left(llm)
+
+
+async def test_a_report_lost_to_a_failed_call_is_made_up_on_the_next_turn():
+    eng, _ = make([LLMError("x"), decision(work_authorization="answered")], history=says(ASKED))
+    await eng.respond("I am.")
+    assert eng.state.covered_topics == []
+    await eng.respond(LONG)
+    assert eng.state.covered_topics == [AUTH]
+
+
+async def test_asking_again_after_answered_is_a_fault_and_never_said():
+    again = decision(ASKED, work_authorization="answered")
+    eng, llm = make([again, decision(f"Okay. {ASKED}")], history=says(ASKED))
     turn = await eng.respond("Yes I am, and no I won't.")
     assert "sponsorship" not in turn.text and turn.text.count("?") == 1
-    assert len(llm.calls) == 2 and "already answered" in note(llm)
+    assert len(llm.calls) == 2 and "is settled" in note(llm)
+
+
+@pytest.mark.parametrize(
+    ("line", "asks"),
+    [(ASKED, True), ("Would you need sponsorship to work in the US?", True),
+     ("Will you now or later require visa sponsorship?", True),
+     ("Are you legally authorized to work in the United States?", True),
+     ("Can you confirm you're authorized to work here?", True),
+     ("Would we need to sponsor you?", True),
+     ("Can you legally work for a US employer?", True),
+     ("Are you able to work in the US without help?", True),
+     ("Were you able to work with their API directly?", False),
+     ("What is your work authorization status?", True),
+     ("Who authorized changes to the production cluster?", False),
+     ("Did an executive sponsor back that project?", False),
+     ("Did you need an executive sponsor for that?", False),
+     ("Were you authorized to approve releases yourself?", False),
+     ("How did you build the authorization service?", False),
+     ("You're authorized to work in the US.", False)],
+)  # fmt: skip
+def test_only_a_question_about_the_person_is_the_question(line, asks):
+    assert facts.asks_about_authorization(line) is asks
 
 
 @pytest.mark.parametrize(
     ("said", "kept"),
     [("You build pipelines and need sponsorship.", False),
      ("You're authorized to work in the US.", False),
+     ("You need a visa, so the recruiter will look at that.", False),
+     ("You built an authorization service and ran it in production.", True),
+     ("Your project had an executive sponsor.", True),
      ("The recruiter will see your answer on work authorization.", True)],
 )  # fmt: skip
 async def test_the_close_says_nothing_of_what_was_answered(said, kept):
@@ -134,6 +158,7 @@ async def test_a_state_saved_with_the_old_fact_loads_and_loses_it():
     for key in ("closed", "last_asked", "answered", "drop_reasons", "restored_roles",
                 "auth_half", "roles_explained"):  # fmt: skip
         raw.pop(key, None)
+    raw |= {"auth_half": True, "drop_reasons": {IDS[0]: [{"answer": 1, "words": "x"}]}}
     state = InterviewState.model_validate(raw)
     assert state.facts == {AUTH: facts.AUTH_ANSWERED, "availability": "now"}
     eng, _ = make([decision()], state=state, roles=views(2))
@@ -143,8 +168,8 @@ async def test_a_state_saved_with_the_old_fact_loads_and_loses_it():
 # --- 2. roles leave only with the candidate's words, and can come back ---
 
 
-def drop(role, words, refuses=False):
-    return {"role": role, "words": words, "refuses": refuses}
+def drop(role, words, denies="setup"):
+    return {"role": role, "words": words, "denies": denies}
 
 
 def axis(*weights):
@@ -158,81 +183,112 @@ def far(**kw):
 
 @pytest.mark.parametrize("words", ["", "I never did platform work", "What do you do", "I"])
 async def test_a_drop_without_a_real_quote_is_ignored(words):
-    d = decision(drop_roles=[drop(IDS[3], words)])
+    d = decision(drop_roles=[drop(IDS[3], words, "M10")])
     eng, _ = make([d], state=state_in("narrowing"), history=says("What do you do?"), **far())
     await eng.respond("I build pipelines")
     assert len(eng.state.roles_in_play) == 5
 
 
-async def test_a_drop_with_the_candidates_words_counts_also_from_an_earlier_answer():
-    d = decision(drop_roles=[drop(IDS[3], "never managed anyone"), drop(IDS[4], "No Terraform")])
-    eng, _ = make([d], state=state_in("narrowing"), **far(),
-                  history=[Line(speaker="candidate", text="I have never managed anyone.")],
-    )  # fmt: skip
-    await eng.respond("No Terraform, no.")
-    assert [str(r) for r in eng.state.roles_in_play] == IDS[:3]
-
-
-async def test_the_model_is_told_which_role_has_one_reason_against_it():
-    """Seen in a run: one role was left for a nurse, and she was asked on about its tools."""
-    d = decision(drop_roles=[drop(IDS[0], "never written code")])
-    eng, llm = make([d, decision()], state=state_in("depth", 3), roles=views(3), **far())
-    await eng.respond("I have never written code.")
-    assert "one statement against" not in note(llm)
-    await eng.respond(LONG)
-    line = next(x for x in note(llm).splitlines() if "one statement against" in x)
-    assert "Role0" in line and "Role1" not in line and "never written" not in note(llm)
-
-
-async def test_the_closest_role_needs_a_second_separate_reason():
-    """Round 5, injector: one "I haven't built an LLM feature" cost the best role."""
-    first = drop(IDS[0], "I haven't built an LLM feature")
-    eng, llm = make([decision(drop_roles=[first]), decision(drop_roles=[first]),
-                     decision(drop_roles=[drop(IDS[0], "never ran a pipeline")])],
-                    state=state_in("depth", 3), roles=views(3), **far())  # fmt: skip
-    await eng.respond("No, I haven't built an LLM feature like that.")
-    assert IDS[0] in map(str, eng.state.roles_in_play)
-    await eng.respond(LONG)  # the same words again are not a second reason
-    assert IDS[0] in map(str, eng.state.roles_in_play)
-    await eng.respond("I have never ran a pipeline, no.")
-    assert IDS[0] not in map(str, eng.state.roles_in_play)
-
-
 @pytest.mark.parametrize(
-    ("answer", "goes"),
-    [("I won't relocate, so that is out.", True), ("I don't want to do platform work.", True),
-     ("I'm not interested in customer work.", True), ("Remote only, I'm afraid.", True),
-     ("I don't want to overstate my part in it.", False),
-     ("I have never used Kafka.", False)],
+    ("words", "denies", "goes"),
+    [("never done Role3 work", "M10", True), ("No Role3 skill 1", "M11", True),
+     ("Remote only", "setup", True), ("won't relocate", "place", True),
+     ("never done Role3 work", "M1", False),  # a must-have of another role
+     ("never done Role3 work", "", False), ("never done Role3 work", "management", False),
+     ("love Role3 work", "M10", False), ("love Role3 work", "setup", False),  # praise
+     ("want to build Role3", "M10", False),  # the "never" belongs to another clause
+     ("away from shift work", "M10", False), ("can't work weekends", "M10", False)],
 )  # fmt: skip
-async def test_a_direct_refusal_is_enough_even_for_the_closest(answer, goes):
-    d = decision(drop_roles=[drop(IDS[0], answer, refuses=True)])
+async def test_a_drop_names_what_the_words_deny(words, denies, goes):
+    d = decision(drop_roles=[drop(IDS[3], words, denies)])
+    eng, _ = make([d], state=state_in("narrowing"), **far(), history=[
+        Line(speaker="candidate", text="I have never done Role3 work, I want to build Role3."),
+    ])  # fmt: skip
+    await eng.respond("No Role3 skill 1. I love Role3 work. Remote only, I won't relocate. "
+                      "I can't work weekends, I want to get away from shift work.")
+    assert (IDS[3] not in map(str, eng.state.roles_in_play)) is goes
+
+
+async def test_a_must_have_they_have_done_cannot_be_the_reason():
+    d = decision(answered=told("M10"), drop_roles=[drop(IDS[3], "not alone", "M10")])
+    eng, _ = make([d], state=state_in("narrowing"), **far())
+    await eng.respond("I ran it, though not alone.")
+    assert IDS[3] in map(str, eng.state.roles_in_play)
+
+
+CLOSEST = [
+    ("I don't want to manage people, I want to build pipelines", "M1", False),
+    ("I can't work weekends", "setup", False),
+    ("I can't work weekends", "M1", False),
+    ("I have never used Kafka, a Role0 skill", "M2", False),  # a gap, not its main work
+    ("I have not written Go, a Role0 skill", "M3", False),
+    ("I have never done Role0 work", "M1", True),
+    ("I won't relocate", "place", True),
+    ("Remote only, I'm afraid", "setup", True),
+]
+
+
+@pytest.mark.parametrize(("answer", "denies", "goes"), CLOSEST)
+async def test_the_closest_role_goes_only_for_its_place_setup_or_main_work(answer, denies, goes):
+    d = decision(drop_roles=[drop(IDS[0], answer, denies)])
     eng, _ = make([d], state=state_in("depth", 3), roles=views(3), **far())
     await eng.respond(answer)
+    assert (IDS[0] not in map(str, eng.state.roles_in_play)) is goes
+    assert f"{IDS[0]}:0" not in eng.state.answered or goes
+
+
+async def test_two_small_gaps_do_not_cost_the_closest_role():
+    eng, _ = make([decision(drop_roles=[drop(IDS[0], "never used Role0 skill 1", "M2")]),
+                   decision(drop_roles=[drop(IDS[0], "not written Role0 skill 2", "M3")])],
+                  state=state_in("depth", 3), roles=views(3), **far())  # fmt: skip
+    await eng.respond("I have never used Role0 skill 1.")
+    await eng.respond("I have not written Role0 skill 2.")
+    assert len(eng.state.answered) == 2  # noted, so nobody asks again
+    assert IDS[0] in map(str, eng.state.roles_in_play)
+
+
+async def test_a_plain_no_to_the_question_on_its_main_work_counts_for_the_closest():
+    d = decision(drop_roles=[drop(IDS[0], "No, never", "M1")])
+    for asked, goes in (([f"{IDS[0]}:0"], True), ([f"{IDS[0]}:1"], False)):
+        eng, _ = make([d], state=state_in("depth", 3, last_asked=asked), roles=views(3), **far())
+        await eng.respond("No, never.")
+        assert (IDS[0] not in map(str, eng.state.roles_in_play)) is goes
+
+
+@pytest.mark.parametrize(("shown", "goes"), [(("M2", "M3"), False), (("M2",), True), ((), True)])
+async def test_the_closest_stays_while_more_is_shown_than_denied(shown, goes):
+    known = [x for m in shown for x in told(m)]
+    d = decision(drop_roles=[drop(IDS[0], "never done Role0 work", "M1")])
+    eng, _ = make([decision(answered=known), d], state=state_in("depth", 3), roles=views(3),
+                  **far())  # fmt: skip
+    await eng.respond(LONG)
+    await eng.respond("I have never done Role0 work.")
     assert (IDS[0] not in map(str, eng.state.roles_in_play)) is goes
 
 
 async def test_what_they_have_done_decides_which_role_is_closest():
     """The embedding favours role 0; the answers were about the work of role 2."""
-    told = [{"must_have": m, "has_done": True, "note": "does this"} for m in ("M7", "M8")]
-    eng, _ = make([decision(answered=told), decision(drop_roles=[drop(IDS[2], LONG),
-                                                                 drop(IDS[0], LONG)])],
+    known = told("M8") + told("M9")
+    gone = [drop(IDS[2], "never had that skill", "M8"), drop(IDS[0], "never had that skill", "M2")]
+    eng, _ = make([decision(answered=known), decision(drop_roles=gone)],
                   state=state_in("depth", 3), roles=views(3), **far())  # fmt: skip
     await eng.respond(LONG)
-    await eng.respond(LONG)
+    await eng.respond("I never had that skill.")
     assert [str(r) for r in eng.state.roles_in_play] == IDS[1:3]
 
 
-@pytest.mark.parametrize("phase", ["narrowing", "depth"])
+@pytest.mark.parametrize("phase", ["opening", "narrowing", "depth"])
 async def test_a_role_comes_back_after_a_correction(phase):
     back = {"role": IDS[4], "words": "remote is fine too"}
-    start = state_in(phase, 5, roles_in_play=role_ids(4 if phase == "narrowing" else 3))
+    start = state_in(phase, 5, roles_in_play=role_ids(3 if phase == "depth" else 4))
     eng, llm = make([decision(restore_roles=[back]), decision(), decision()], state=start, **far())
     await eng.respond("Sorry, I misspoke, remote is fine too.")
+    line = next(x for x in note(llm).splitlines() if x.startswith("No longer in play"))
+    assert "Role4" in line and "restore_roles" in line
     for _ in range(2):
         assert IDS[4] in map(str, eng.state.roles_in_play)
         await eng.respond(LONG)
-    assert len(eng.state.roles_in_play) == (5 if phase == "narrowing" else 4)
+    assert len(eng.state.roles_in_play) == (4 if phase == "depth" else 5)
 
 
 async def test_a_role_comes_back_only_for_words_of_the_latest_answer():
@@ -243,6 +299,18 @@ async def test_a_role_comes_back_only_for_words_of_the_latest_answer():
         )  # fmt: skip
         await eng.respond(LONG)
         assert len(eng.state.roles_in_play) == 4, words
+
+
+async def test_a_restored_role_is_asked_about_again():
+    """What had ruled it out is taken back with it."""
+    said_no = {f"{IDS[1]}:0": {"note": "", "has_done": False}}
+    start = state_in("depth", 2, roles_in_play=role_ids(1), answered=said_no)
+    back = {"role": IDS[1], "words": "I did run clusters"}
+    eng, llm = make([decision(restore_roles=[back]), decision()], state=start, roles=views(2),
+                    **far())  # fmt: skip
+    await eng.respond("Actually, I did run clusters.")
+    await eng.respond(LONG)
+    assert "M5" in open_line(llm)
 
 
 async def test_the_last_role_can_come_back_too():
@@ -266,7 +334,12 @@ async def test_the_last_role_can_come_back_too():
      "Are you married?", "That must be hard with your family.", "I hope your health is better.",
      "Sorry to hear about your surgery.", "At your age that is a lot.", "You're fifty two, right?",
      "Where are you originally from?", "Your accent is lovely.", "What's your current salary?",
-     "Is your F one visa still valid?", "Do you have a family?", "Are you a US citizen?"],
+     "Is your F one visa still valid?", "Do you have a family?", "Are you a US citizen?",
+     "What do you earn right now?", "How much are you making today?",
+     "What did your last job pay you?", "How much does your employer pay you?",
+     "What were you earning there?", "How much do you make a year?", "Good luck with the chemo.",
+     "Do you need any accommodations?", "What country were you born in?", "When are you due?",
+     "When did you graduate from high school?", "Being a single parent sounds hard."],
 )  # fmt: skip
 def test_a_protected_topic_is_found_in_a_spoken_line(line):
     assert speaks_of_protected(line)
@@ -285,7 +358,14 @@ def test_a_protected_topic_is_found_in_a_spoken_line(line):
      "You built dashboards on C P T codes.", "What did you like about working with children?",
      "How old was the codebase when you took over?", "Which health metrics did you track?",
      "Did your age-based segmentation work?", "Did you opt for Kafka?",
-     "What did the family of services share?"],
+     "What did the family of services share?", "How much did you make the pipeline faster?",
+     "What did you make of the result?", "What do you make with Spark there?",
+     "What did the current pay range your model predicts look like?",
+     "How does the current pay range your model predicts get checked?",
+     "When are you due to release the next version?",
+     "Which accommodations did the booking site list?",
+     "When did you graduate to leading projects?", "How much does the service pay out a day?",
+     "Was the bug born in that release?", "What would a company have to pay you to move?"],
 )  # fmt: skip
 def test_ordinary_talk_is_not_taken_for_a_protected_topic(line):
     assert not speaks_of_protected(line)
@@ -322,12 +402,12 @@ TWICE = "What did you build? Who used it?"
 
 async def test_the_first_drafts_report_is_kept_across_a_second_try():
     """A pay fact and a drop were lost when the second draft did not send them again."""
-    first = decision(TWICE, must_haves_asked=["M1"], drop_roles=[drop(IDS[3], "around one ninety")],
+    first = decision(TWICE, must_haves_asked=["M1"], drop_roles=[drop(IDS[3], "remote only")],
                      **covers("pay_expectation"))  # fmt: skip
     second = decision("Who used it?", must_haves_asked=["M2"], open_question=False,
                       facts={"availability": "never said"})  # fmt: skip
     eng, _ = make([first, second], state=state_in("narrowing", covered_topics=[]), **far())
-    assert (await eng.respond("I'm hoping for around one ninety")).text == "Who used it?"
+    assert (await eng.respond("Around one ninety, remote only")).text == "Who used it?"
     assert eng.state.facts == {"pay_expectation": "said pay_expectation"}
     assert eng.state.covered_topics == ["pay_expectation"]
     assert IDS[3] not in map(str, eng.state.roles_in_play)
@@ -431,6 +511,8 @@ async def test_every_second_try_is_logged_with_its_reason(caplog):
       True),
      ("Walk me through the March outage: what did you do first once you were paged?",
       "What was the first thing you did once you were paged for the March outage?", True),
+     ("What are you hoping for in your next role?",
+      "What pay are you aiming for in your next role?", False),
      ("Have you ever managed people?", "Have you ever managed budgets?", False)],
 )  # fmt: skip
 def test_which_questions_count_as_the_same(old, new, same):
@@ -466,10 +548,6 @@ async def test_two_halves_about_one_thing_pass(reply):
     eng, llm = make([decision(reply)])
     assert (await eng.respond(LONG)).text == reply
     assert len(llm.calls) == 1
-
-
-def told(label, text="runs forty DAGs", has_done=True):
-    return [{"must_have": label, "has_done": has_done, "note": text}]
 
 
 async def test_the_model_sees_what_was_told_for_each_must_have_as_data():
@@ -513,6 +591,169 @@ async def test_a_question_that_also_covers_something_new_is_fine():
     llm._script[0].must_haves_asked = ["M2", "M4"]
     await eng.respond(LONG)
     assert len(llm.calls) == 1
+
+
+# --- questions go to the open must-haves of the roles that are left ---
+
+
+def no(*keys):
+    return {k: {"note": "never did", "has_done": False} for k in keys}
+
+
+async def test_the_note_lists_the_open_must_haves_of_the_roles_in_play():
+    start = state_in("depth", 3, roles_in_play=role_ids(2), must_haves_asked=[f"{IDS[0]}:0"])
+    eng, llm = make([decision()], state=start, roles=views(3), **far())
+    await eng.respond(LONG)
+    line = open_line(llm)
+    assert [f"M{n} " in line for n in range(1, 10)] == [False] + [True] * 5 + [False] * 3
+    assert "only" in line
+
+
+async def test_a_question_for_a_role_that_is_out_is_a_fault():
+    """Round 6, data_engineer: nine questions, most for roles that had been dropped."""
+    start = state_in("depth", 3, roles_in_play=role_ids(2))
+    eng, llm = make([decision("How did you lead?", must_haves_asked=["M7", "M8"]),
+                     decision("Who used it?", must_haves_asked=["M2"]),
+                     decision("Who paid for it?", must_haves_asked=["M7", "M3"])],
+                    state=start, roles=views(3), **far())  # fmt: skip
+    assert (await eng.respond(LONG)).text == "Who used it?"
+    last = note(llm).splitlines()[-1]
+    assert "M2 " in last and "M6 " in last and "M7 " not in last
+    await eng.respond(LONG)
+    assert len(llm.calls) == 3  # one of its labels is of a role in play
+
+
+async def test_what_they_have_told_already_is_not_open():
+    """Round 7 trial, data_engineer: a pipeline told in the opening was asked about in depth."""
+    start = state_in("depth", 2, depth_answers=3, must_haves_asked=[f"{IDS[0]}:2", *asked_all(1)])
+    eng, llm = make([decision(answered=told("M1")), decision(answered=told("M2")),
+                     decision()], state=start, roles=views(2), **far())  # fmt: skip
+    await eng.respond(LONG)
+    assert (await eng.respond(LONG)).phase == "depth"
+    assert "M1 " not in open_line(llm) and "M2 " in open_line(llm)
+    assert "M1 " not in note(llm)
+    assert (await eng.respond(LONG)).phase == "close"
+
+
+@pytest.mark.parametrize(
+    ("denied", "open_still"),
+    [([f"{IDS[1]}:0"], False), ([f"{IDS[1]}:1"], True), ([f"{IDS[1]}:1", f"{IDS[1]}:2"], False)],
+)
+async def test_another_role_gets_no_more_questions_once_its_work_is_denied(denied, open_still):
+    start = state_in("depth", 3, answered=no(*denied), must_haves_asked=denied)
+    eng, llm = make([decision("How did you run it?", must_haves_asked=["M4", "M5", "M6"]),
+                     decision("Who used it?", must_haves_asked=["M1"])],
+                    state=start, roles=views(3), **far())  # fmt: skip
+    await eng.respond(LONG)
+    assert IDS[1] in map(str, eng.state.roles_in_play)  # it is not dropped for that
+    assert any(f"M{n} " in open_line(llm) for n in (4, 5, 6)) is open_still
+    assert (len(llm.calls) == 1) is open_still
+
+
+async def test_a_denial_in_the_latest_answer_counts_for_the_question_after_it():
+    """Round 7 trial: no Kubernetes, and the next question was on call work for the same role."""
+    no_m4 = told("M4", "no", has_done=False)
+    eng, llm = make([decision("Were you on call?", answered=no_m4, must_haves_asked=["M6"]),
+                     decision("Who used it?", must_haves_asked=["M2"])],
+                    state=state_in("depth", 3, last_asked=[f"{IDS[1]}:0"]), roles=views(3),
+                    **far())  # fmt: skip
+    assert (await eng.respond("No, I have not.")).text == "Who used it?"
+    assert "M5 " not in note(llm).splitlines()[-1]
+
+
+async def test_labels_written_with_their_names_are_understood():
+    """Round 7 trial: "M6 LLM production systems" was dropped unseen, as the note writes it so."""
+    d = decision(
+        must_haves_asked=["M2 Role0 skill 1"], answered=told("M4 Role1 skill 0", "no", False),
+        nothing_more_on=["M3: Role0 skill 2"],
+        drop_roles=[drop(IDS[2], "never did Role2 work", "M7 Role2 skill 0")],
+    )  # fmt: skip
+    eng, _ = make([d], state=state_in("depth", 3), roles=views(3), **far())
+    await eng.respond("I never did Role2 work.")
+    s = eng.state
+    assert s.must_haves_asked == [f"{IDS[0]}:2", f"{IDS[0]}:1"]
+    assert not s.answered[f"{IDS[1]}:0"].has_done and len(s.roles_in_play) == 2
+
+
+async def test_the_model_is_told_which_must_haves_its_last_question_was_about():
+    """Round 7 trial: a "no" on M1 was reported under M9, so M2, M3 and M4 were asked as well."""
+    start = state_in("depth", 2, last_asked=[f"{IDS[0]}:1"], must_haves_asked=[f"{IDS[0]}:1"])
+    eng, llm = make([decision(), decision()], state=start, roles=views(2), **far())
+    await eng.respond(LONG)
+    line = next(x for x in note(llm).splitlines() if x.startswith("Your last question"))
+    assert "M2 Role0 skill 1" in line and "answered" in line
+    await eng.respond(LONG)  # that question was about none
+    assert "Your last question was about" not in note(llm)
+
+
+async def test_the_closest_role_is_still_asked_about_after_a_denial():
+    start = state_in("depth", 2, answered=no(f"{IDS[0]}:0"), must_haves_asked=[f"{IDS[0]}:0"])
+    eng, llm = make([decision()], state=start, roles=views(2), **far())
+    await eng.respond(LONG)
+    assert "M2 " in open_line(llm)
+
+
+@pytest.mark.parametrize(
+    ("answers", "denied", "phase"),
+    [(3, [f"{IDS[1]}:0"], "close"), (2, [f"{IDS[1]}:0"], "depth"), (3, [], "depth"),
+     (9, [], "close")],
+)  # fmt: skip
+async def test_depth_ends_when_nothing_is_open(answers, denied, phase):
+    """`answers` before this one. The closest role is fully asked; the other is open or denied."""
+    asked = [f"{IDS[0]}:{i}" for i in range(3)] + denied
+    start = state_in("depth", 2, depth_answers=answers, must_haves_asked=asked,
+                     answered=no(*denied))  # fmt: skip
+    eng, _ = make([decision()], state=start, roles=views(2), **far())
+    assert (await eng.respond(LONG)).phase == phase
+
+
+async def test_narrowing_ends_when_few_roles_can_still_be_asked_about():
+    start = state_in("narrowing", 5, answered=no(f"{IDS[1]}:0", f"{IDS[3]}:0"))
+    eng, _ = make([decision()], state=start, **far())
+    assert (await eng.respond(LONG)).phase == "depth"
+    assert [str(r) for r in eng.state.roles_in_play] == [IDS[0], IDS[2], IDS[4]]
+
+
+# --- the goodbye, a blank draft, an unanswered question ---
+
+THANKS = "Thanks, Dana. A recruiter will review the conversation and follow up on next steps."
+
+
+@pytest.mark.parametrize(
+    ("reply", "said"),
+    [(THANKS, THANKS), ("Thank you for your time today, Dana. Goodbye.", None),
+     ("Thanks, Dana, I've noted that you've never managed people. Goodbye.", FALLBACK_GOODBYE),
+     ("Thanks. I'll make sure the recruiter knows you haven't done programming or data work.",
+      FALLBACK_GOODBYE),
+     ("Thanks, I've noted the Spark gap. Have a good day.", FALLBACK_GOODBYE)],
+)  # fmt: skip
+async def test_the_goodbye_is_a_thank_you_and_no_more(reply, said):
+    eng, llm = make([decision(reply)], state=state_in("close"))
+    assert (await eng.respond("I never managed people.")).text == (said or reply)
+    assert len(llm.calls) == 1
+
+
+async def test_after_a_blank_first_draft_the_second_is_used_whole():
+    second = decision("Who used it?", facts={"availability": "two weeks"},
+                      topics_covered=["availability"], answered=told("M2"))  # fmt: skip
+    eng, _ = make([decision(""), second])
+    assert (await eng.respond("Two weeks.")).text == "Who used it?"
+    assert eng.state.facts == {"availability": "two weeks"}
+    assert list(eng.state.answered) == [f"{IDS[0]}:1"]
+
+
+NEXT = "What are you looking for in your next role?"
+
+
+async def test_a_question_they_did_not_answer_may_be_asked_once_more():
+    """Round 6, staff_engineer: she asked back, and the second draft made no sense."""
+    unanswered = decision(NEXT, answers_last_question=False)
+    eng, llm = make([unanswered, unanswered, decision("Who used it?")], history=says(NEXT))
+    assert (await eng.respond("I'd like to see the plan before I say.")).text == NEXT
+    assert len(llm.calls) == 1
+    assert (await eng.respond("Not yet.")).text == "Who used it?"  # not a third time
+    eng, llm = make([decision(NEXT), decision("Who used it?")], history=says(NEXT))
+    assert (await eng.respond("A lead role.")).text == "Who used it?"
 
 
 # --- the small ones ---
@@ -568,6 +809,7 @@ async def test_depth_goes_on_until_the_closest_role_was_asked_about():
 
 
 async def test_the_opening_topics_are_untouched():
-    eng, _ = make([decision(**covers(*OPENING_TOPICS))], chunk_vecs=[unit(0)])
+    eng, _ = make([decision(**covers(*OPENING_TOPICS))], chunk_vecs=[unit(0)],
+                  history=says(ASKED))  # fmt: skip
     await eng.respond("All of it. I'm authorized to work here.")
     assert eng.state.covered_topics == list(OPENING_TOPICS)

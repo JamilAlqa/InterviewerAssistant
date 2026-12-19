@@ -67,6 +67,11 @@ def make(script, roles=None, state=None, prof=None, clock=None, embedder=None, *
     return eng, llm
 
 
+def unasked(llm):
+    """The note without the line on what the last question was about."""
+    return "\n".join(x for x in note(llm).splitlines() if not x.startswith("Your last question"))
+
+
 def state_in(phase, n=5, **kw):
     ids = role_ids(n)
     base = dict(
@@ -122,9 +127,10 @@ async def test_opening_name_forms(name, hello):
 
 async def test_opening_stays_until_six_topics_covered():
     script = [decision(**covers(t)) for t in ALL] + [decision()]
-    eng, llm = make(script)
+    asked = "Are you authorized to work in the US, and would you need sponsorship?"
+    eng, llm = make(script, history=[Line(speaker="interviewer", text=asked)])
     for _ in ALL:
-        assert (await eng.respond("a full answer, I'm a citizen")).phase == "opening"
+        assert (await eng.respond("a full answer here")).phase == "opening"
     # The sixth topic came in with the last reply; the change applies from the next turn.
     assert (await eng.respond("another full answer")).phase == "narrowing"
     assert "Phase: narrowing" in note(llm)
@@ -168,9 +174,9 @@ async def test_unknown_topics_roles_facts_and_must_haves_are_ignored():
 
 async def test_narrowing_goes_to_depth_at_three_roles():
     ids = [str(i) for i in role_ids(5)]
-    eng, llm = make([decision(drop_roles=drops(ids[:2], "full answer")), decision()],
+    eng, llm = make([decision(drop_roles=drops(ids[:2], "only remote")), decision()],
                     state=state_in("narrowing"), embedder=AxisEmbedder(4))  # fmt: skip
-    assert (await eng.respond("a full answer here")).phase == "narrowing"
+    assert (await eng.respond("a full answer, only remote")).phase == "narrowing"
     assert (await eng.respond("a full answer here")).phase == "depth"
     assert [str(i) for i in eng.state.roles_in_play] == ids[2:]
     assert "Phase: depth" in note(llm)
@@ -190,10 +196,10 @@ async def test_role_ruled_out_at_the_narrowing_limit_does_not_take_a_better_ones
     ids = role_ids(5)
     vec = [0.8, 0.6, 0.4, 0.2, 0.9] + [0.0] * 1019
     start = state_in("narrowing", narrowing_turns=8)
-    eng, llm = make([decision(drop_roles=drops(ids[:1], "never want to"))],
+    eng, llm = make([decision(drop_roles=drops(ids[:1], "never want Role0", "main"))],
                     state=start, chunk_vecs=[vec],
                     embedder=BrokenEmbedder())  # fmt: skip
-    assert (await eng.respond("I never want to do that work")).phase == "depth"
+    assert (await eng.respond("I never want Role0 do that work")).phase == "depth"
     assert set(eng.state.roles_in_play) == {ids[4], ids[1], ids[2]}
     # The model saw every role it could still rule out, and the three to ask about.
     told = note(llm)
@@ -257,9 +263,9 @@ async def test_few_roles_skip_narrowing():
 
 async def test_dropped_role_does_not_come_back():
     ids = [str(i) for i in role_ids(5)]
-    eng, _ = make([decision(drop_roles=drops(ids[:1], "full answer")), decision()],
+    eng, _ = make([decision(drop_roles=drops(ids[:1], "only remote")), decision()],
                   state=state_in("narrowing"), embedder=AxisEmbedder(4))  # fmt: skip
-    await eng.respond("a full answer here")
+    await eng.respond("a full answer, only remote")
     await eng.respond("a full answer here")
     assert role_ids(5)[0] not in eng.state.roles_in_play
 
@@ -282,10 +288,11 @@ async def test_ready_outside_depth_is_ignored():
 
 async def test_depth_closes_when_every_must_have_was_asked():
     asked = [decision(must_haves_asked=["M1", "M2"]), decision(must_haves_asked=["M3"])]
-    eng, llm = make([*asked, decision()], state=state_in("depth", 1), roles=views(1))
+    eng, llm = make([*asked, decision()], state=state_in("depth", 1, depth_answers=1),
+                    roles=views(1))  # fmt: skip
     await eng.respond("a full answer here")
     assert (await eng.respond("a full answer here")).phase == "depth"
-    assert "M3" in note(llm) and "M1" not in note(llm)
+    assert "M3" in unasked(llm) and "M1" not in unasked(llm)
     assert (await eng.respond("a full answer here")).phase == "close"
 
 
@@ -569,7 +576,7 @@ async def test_narrowing_note_lists_what_each_role_needs_and_was_not_asked():
     await eng.respond("a full answer here")
     assert "M1 Role0 skill 0" in note(llm) and "M13 Role4 skill 0" in note(llm)
     await eng.respond("a full answer here")
-    assert "M1 Role0 skill 0" not in note(llm) and "M2 Role0 skill 1" in note(llm)
+    assert "M1 Role0 skill 0" not in unasked(llm) and "M2 Role0 skill 1" in unasked(llm)
 
 
 async def test_interview_id_and_purpose_reach_the_client():

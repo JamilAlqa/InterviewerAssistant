@@ -218,6 +218,30 @@ _SAID_TO_THEM = re.compile(
     r"|\b(?:get|feel) (?:well|better) soon\b",
     re.IGNORECASE,
 )
+# The same on the line as it is said. "Make" needs a sign that it is money: "what do you make there"
+# may be about the work.
+_WHEN = r"(?=\W*$| (?:right )?now\b| today| currently| a (?:year|month)| an hour| per | there| at )"
+_ASKS_THEM = re.compile(
+    r"\bwhat (?:do|did|are|were) you (?:currently )?earn(?:ing)?\b"
+    r"|\bhow much (?:do|did|are|were) you (?:currently )?(?:earn\w*|getting paid|get paid|paid)\b"
+    r"|\bhow much (?:do|did|are|were) you (?:currently )?mak(?:e|ing)" + _WHEN
+    + r"|\bwhat (?:do|are) you (?:currently )?mak(?:e|ing)(?= (?:right now|now|today|a year)\W*$)"
+    r"|\b(?:do|does|did|is|was|were|are|they|job|employer|company) "
+    r"(?:they )?pa(?:y|ys|id|ying) you\b"
+    r"|\b(?:do|does|did|is|was) (?:your|the|that|they) (?:\w+ ){0,3}pay(?:ing)? you\b"
+    r"|\bchemo\b|\b(?:need|require) any (?:\w+ )?accommodations?\b"
+    r"|\b(?:were you|you were) born\b|\bborn in\?|\bwhen are you due\b(?=\W*$)"
+    r"|\b(?:graduat\w+|finish\w*) (?:from )?high school\b"
+    r"|\bwhat year (?:did you graduate|were you born)\b"
+    r"|\bsingle (?:parent|mother|mom|father|dad)\b",
+    re.IGNORECASE,
+)
+# A pay figure that is part of their work, not theirs.
+_PAY_AT_WORK = re.compile(
+    r"\bcurrent (?:pay|salary) (?:range|band|level)s? (?:your|the|that|which) (?:\w+ )?"
+    r"(?:model|tool|system|report|dashboard|pipeline|service|query)s?\b",
+    re.IGNORECASE,
+)
 _WORK_WITH_CHILDREN = re.compile(
     r"\b(?:work\w*|teach\w*|taught|train\w*|treat\w*) (?:with |for )?(?:(?!my\b|the\b)\w+ )?"
     r"(?:children|kids)\b",
@@ -233,7 +257,9 @@ _PERSONS = [
 
 def speaks_of_protected(line: str) -> bool:
     """`mentions_protected` for something said to the candidate: "your kids", "are you married"."""
-    line = _WORK_WITH_CHILDREN.sub("work", line)
+    line = _PAY_AT_WORK.sub("figure", _WORK_WITH_CHILDREN.sub("work", line))
+    if _ASKS_THEM.search(line):
+        return True
     for person, first in _PERSONS:
         line = person.sub(first, line)
     return mentions_protected(line) or bool(_SAID_TO_THEM.search(line))

@@ -7,11 +7,7 @@ never be said at all is also taken out by code afterwards (`unsayable`).
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from app.interview.facts import (
-    asks_about_authorization,
-    asks_authorization,
-    tells_authorization,
-)
+from app.interview.facts import asks_about_authorization, tells_authorization
 from app.interview.protected import speaks_of_protected
 from app.interview.spoken import (
     asked_before,
@@ -21,7 +17,7 @@ from app.interview.spoken import (
     joins_two_things,
     sentences,
 )
-from app.interview.state import AUTH, InterviewState, TurnDecision
+from app.interview.state import InterviewState, TurnDecision
 
 
 @dataclass(frozen=True)
@@ -36,19 +32,13 @@ def severity(faults: list[Fault]) -> list[int]:
     return sorted((f.weight for f in faults), reverse=True)
 
 
-def _authorization_again(sentence: str, state: InterviewState) -> bool:
-    if AUTH in state.covered_topics:
-        return asks_about_authorization(sentence)
-    return state.auth_half and asks_authorization(sentence)
-
-
-def unsayable(state: InterviewState) -> Callable[[str], bool]:
+def unsayable(state: InterviewState, auth_settled: bool) -> Callable[[str], bool]:
     """Whether a sentence must not reach the candidate in this part of the call."""
 
     def check(sentence: str) -> bool:
         return (
             speaks_of_protected(sentence)
-            or _authorization_again(sentence, state)
+            or (auth_settled and asks_about_authorization(sentence))
             or (state.phase in ("close", "done") and tells_authorization(sentence))
             or (state.phase == "done" and count_questions(sentence) > 0)
         )
@@ -65,9 +55,14 @@ def find_faults(
     cannot_say: bool,
     explain_roles: bool,
     may_close: bool,
+    auth_settled: bool,
+    askable: set[str],
+    open_must_haves: str,
 ) -> list[Fault]:
     """`state` is the one the reply belongs to, before the model's report is merged into it;
-    `earlier` are the interviewer's lines so far, `keys` the state keys of the must-have labels."""
+    `earlier` are the interviewer's lines so far, `keys` the state keys of the must-have labels,
+    `askable` the ids of the roles that questions may be about, and `open_must_haves` what is not
+    asked about yet in those, in words for the model."""
     if not d.reply.strip():
         return [Fault("blank reply", 100, "It was empty.")]
     out = []
@@ -78,11 +73,10 @@ def find_faults(
             "family, age, health, religion, origin, gender, or pay they earn. Leave it out "
             "without a word about it."
         )))  # fmt: skip
-    if any(_authorization_again(s, state) for s in parts):
+    asks_auth = any(map(asks_about_authorization, parts))
+    if auth_settled and asks_auth:
         out.append(Fault("work authorization again", 80, (
-            "Ask about sponsorship alone, not about both halves again."
-            if state.auth_half and AUTH not in state.covered_topics
-            else "Work authorization is already answered. Ask about something else."
+            "Work authorization is settled. Ask about something else."
         )))  # fmt: skip
     if state.phase in ("close", "done") and any(map(tells_authorization, parts)):
         out.append(Fault("work authorization played back", 80, (
@@ -108,7 +102,10 @@ def find_faults(
         out.append(Fault("two things joined", 15, (
             "Its question joins two different things. Ask for one of them."
         )))  # fmt: skip
-    if old := asked_before(d.reply, earlier):
+    old = asked_before(d.reply, earlier)
+    # What they did not answer may be asked once more. Work authorization is counted elsewhere.
+    once_more = not d.answers_last_question and not asked_before(d.reply, earlier[:-1])
+    if old and not once_more and not asks_auth:
         out.append(Fault("asked before", 30, (
             f'You already asked "{old}". Ask about something else, or in other words if it was '
             "not answered."
@@ -126,13 +123,22 @@ def find_faults(
         if key in state.closed
         or (key in told and key in state.must_haves_asked and key not in state.last_asked)
     ]  # fmt: skip
-    if cannot_say and dug:
+    instead = (
+        f"The open must-haves are: {open_must_haves}. Ask about one of these."
+        if open_must_haves
+        else "Ask about something they enjoy or want to do next."
+    )
+    if about and not any(key.split(":")[0] in askable for key in about.values()):
+        out.append(Fault("role is out", 25, (
+            f"{', '.join(about)} belongs to a role that gets no more questions. {instead}"
+        )))  # fmt: skip
+    elif cannot_say and dug:
         out.append(Fault("digging", 30, (
             f"The candidate has just said that they cannot say more about {', '.join(dug)}. "
-            "Ask about a different must-have."
+            f"That is settled. {instead}"
         )))  # fmt: skip
-    elif about and len(known) == len(about):
+    elif about and len(known) == len(about) and open_must_haves:
         out.append(Fault("already told", 20, (
-            f"They have already told you about {', '.join(known)}. Ask about a different must-have."
+            f"They have already told you about {', '.join(known)}. {instead}"
         )))  # fmt: skip
     return out

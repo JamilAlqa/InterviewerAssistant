@@ -79,10 +79,9 @@ PHASE_NOTES = {
         "missing. Ask no other question, even if topics are left. Leave out work authorization."
     ),
     "done": (
-        "This is your last line. Acknowledge what was just said, including any correction, thank "
-        "them, and say goodbye. Ask nothing, do not list what they have not done, "
-        "give no opinion on their background, and leave out "
-        "work authorization, family, health and the like if they brought it up."
+        "This is your last line. Write only a thank you with their name, and that a recruiter "
+        "reviews the conversation and follows up on next steps. Nothing about what they said, not "
+        "even a correction: it is all in the conversation. Ask nothing."
     ),
 }
 
@@ -125,7 +124,7 @@ def render_system(roles: list[RoleView]) -> str:
         if r.client_name and r.is_public:
             out.append(f"Client: {s(r.client_name)}")
         out.append(f"Summary: {s(c.public_summary)}")
-        out.append("Must-haves:")
+        out.append("Must-haves, the main one first:")
         for m in c.must_haves:
             n += 1
             words = visible_keywords(m.recognize_by, roles)
@@ -169,6 +168,9 @@ def _operator_note(
     turns_left: int,
     minutes_left: int,
     last_line: str | None,
+    open_must_haves: str,
+    askable: set[str],
+    auth_questions: int,
     explain_roles: bool = False,
     correction: str = "",
 ) -> str:
@@ -181,8 +183,12 @@ def _operator_note(
         if missing:
             part = f"still missing: {_MISSING[missing]}"
         parts = {"location_work_model": part}
-        if state.auth_half:
-            parts[AUTH] = "they said yes and no: ask once about sponsorship alone"
+        if auth_questions:
+            parts[AUTH] = (
+                "asked once. If they replied to it in any way, set work_authorization to answered "
+                "and go on to the next topic. Only if they said nothing about it, ask once more, "
+                'and after a bare "yes and no" ask about sponsorship alone'
+            )
         left = [f"{t} ({parts[t]})" if t in parts else t for t in topics_left]
         lines.append(f"Topics left: {', '.join(left)}")
         lines.append(
@@ -198,15 +204,34 @@ def _operator_note(
         not_asked: dict[str, list[str]] = {str(rid): [] for rid in state.roles_in_play}
         for label, key in must_have_keys(roles).items():
             rid, index = key.split(":")
-            if rid in not_asked and key not in state.must_haves_asked:
+            known = key in state.must_haves_asked or key in state.answered
+            if rid in not_asked and not known:
                 name = by_id[UUID(rid)].card.must_haves[int(index)].label
                 not_asked[rid].append(f"{label} {scrub_hidden(name, roles)}")
         for rid in state.roles_in_play:
             title = scrub_hidden(by_id[rid].card.title, roles)
             line = f"- {rid} {title}: {trend[rid]:.2f}"
-            if state.phase != "opening":
+            if str(rid) not in askable:
+                line += ". No more questions for this one"
+            elif state.phase != "opening":
                 line += f". Not asked about yet: {', '.join(not_asked[str(rid)]) or 'none'}"
             lines.append(line)
+        lines.append(
+            f"Open must-haves: {open_must_haves}. Questions about their work go to these only."
+            if open_must_haves
+            else "Open must-haves: none. Ask for one more concrete detail of work they have done."
+        )
+    labels = [label for label, key in must_have_keys(roles).items() if key in state.last_asked]
+    if labels and state.phase not in ("close", "done"):
+        names = []
+        for label in labels:
+            rid, index = must_have_keys(roles)[label].split(":")
+            must = by_id[UUID(rid)].card.must_haves[int(index)]
+            names.append(f"{label} {scrub_hidden(must.label, roles)}")
+        lines.append(
+            f"Your last question was about {', '.join(names)}. If the latest answer says yes with "
+            "an example, or says no, put it under that same label in answered."
+        )
     if state.phase in ("narrowing", "depth") and not no_role:
         lines.append(DROP_FIRST)
         if held := [by_id[r].card.title for r in state.held_roles if r in state.roles_in_play]:
@@ -221,14 +246,7 @@ def _operator_note(
                 f"{closest} is the closest so far. Ask about its must-haves first: "
                 f"{', '.join(not_asked[str(focus[0])])}."
             )
-    if state.phase in ("narrowing", "depth"):
-        in_play = [r for r in roles if r.id in state.roles_in_play]
-        if once := [r.card.title for r in in_play if str(r.id) in state.drop_reasons]:
-            lines.append(
-                f"There is one statement against {scrub_hidden(', '.join(once), roles)} so far, "
-                "and it takes a second one. If the latest answer says that they do not do another "
-                "part of that work either, put it in drop_roles with those new words."
-            )
+    if state.phase in ("opening", "narrowing", "depth"):
         if out := [r.card.title for r in roles if r.id not in state.roles_in_play]:
             lines.append(
                 f"No longer in play: {scrub_hidden(', '.join(out), roles)}. If the latest answer "

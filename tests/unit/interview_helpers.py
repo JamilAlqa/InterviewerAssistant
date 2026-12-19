@@ -78,6 +78,7 @@ def decision(reply=PLAIN, **kw) -> TurnDecision:
         topics_covered=[], topics_declined=[], drop_roles=[], improper_request=False,
         nothing_more_on=[], ask_about="", open_question=True, must_haves_asked=[],
         ready_to_close=False, answered=[], restore_roles=[],
+        work_authorization="not_asked", answers_last_question=True,
     )  # fmt: skip
     return TurnDecision(reply=reply, facts=facts, **(base | kw))
 
@@ -87,15 +88,25 @@ def asked_all(role: int = 0, musts: int = 3) -> list[str]:
     return [f"{role_ids(role + 1)[role]}:{i}" for i in range(musts)]
 
 
-def drops(role_ids, words, refuses=False) -> list[DropRole]:
-    """The roles dropped for the same words of the candidate."""
-    return [DropRole(role=str(r), words=words, refuses=refuses) for r in role_ids]
+def drops(role_ids, words, denies="setup") -> list[DropRole]:
+    """The roles dropped for the same words of the candidate. `denies` is place, setup, or
+    "main" for the main must-have of each role (three per role in `views`)."""
+    return [
+        DropRole(role=str(r), words=words,
+                 denies=f"M{3 * (int(str(r)[-2:], 16) - 1) + 1}" if denies == "main" else denies)
+        for r in role_ids
+    ]  # fmt: skip
 
 
 def covers(*topics: str) -> dict:
-    """Decision arguments for topics that were answered: each needs a fact to count."""
+    """Decision arguments for topics that were answered: each needs a fact to count, and work
+    authorization needs to have been asked."""
     said = {"location_work_model": "Denver, hybrid"}
-    return dict(topics_covered=list(topics), facts={t: said.get(t, f"said {t}") for t in topics})
+    told = {t: said.get(t, f"said {t}") for t in topics if t != "work_authorization"}
+    out = dict(topics_covered=list(topics), facts=told)
+    if "work_authorization" in topics:
+        out["work_authorization"] = "answered"
+    return out
 
 
 def role_ids(n: int) -> list[uuid.UUID]:

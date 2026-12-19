@@ -1,11 +1,12 @@
 """Data types of the interview: saved state, the model's decision, one spoken turn."""
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, field_validator, model_validator
+from pydantic import BaseModel, BeforeValidator, field_validator, model_validator
 
 from app.interview.facts import AUTH_ANSWERED
 from app.roles.schemas import RoleCard
@@ -35,13 +36,6 @@ class Told(BaseModel):
     has_done: bool
 
 
-class Reason(BaseModel):
-    """The candidate's words that speak against a role, and which of their answers they are from."""
-
-    answer: int
-    words: str
-
-
 class InterviewState(BaseModel):
     """Everything the engine must remember between turns. Saved as JSON on the interview row."""
 
@@ -68,9 +62,7 @@ class InterviewState(BaseModel):
     last_asked: list[str] = []  # those the last reply asked about
     closed: list[str] = []  # no further question: had its follow-up, or they cannot say more
     answered: dict[str, Told] = {}  # must-haves the candidate has answered in full, same keys
-    drop_reasons: dict[str, list[Reason]] = {}  # role id -> what was said against it so far
     restored_roles: list[UUID] = []  # brought back after a correction; the depth cut spares them
-    auth_half: bool = False  # a bare "yes and no": only sponsorship is still open
     roles_explained: bool = False  # they asked what the roles are and were told
     ready_to_close: bool = False  # the model said so during depth
     open_question: bool = True  # the last question asked for more than a short fact
@@ -97,10 +89,19 @@ class Fact(BaseModel):
     value: str
 
 
+def _bare_label(value: object) -> object:
+    """ "M6" of "M6 Data modeling": the model often copies the name along with the label."""
+    found = re.match(r"\s*(M\d+)\b", value) if isinstance(value, str) else None
+    return found[1] if found else value
+
+
+Label = Annotated[str, BeforeValidator(_bare_label)]
+
+
 class DropRole(BaseModel):
     role: str
     words: str  # the candidate's own, checked in code
-    refuses: bool  # they do not want the work or the location, rather than have not done it
+    denies: Label  # what the words speak against: "place", "setup" or a must-have label
 
 
 class RestoreRole(BaseModel):
@@ -109,7 +110,7 @@ class RestoreRole(BaseModel):
 
 
 class AnsweredMustHave(BaseModel):
-    must_have: str
+    must_have: Label
     has_done: bool
     note: str
 
@@ -122,18 +123,20 @@ class TurnDecision(BaseModel):
     model settles both before it writes what it says.
     """
 
+    answers_last_question: bool
+    work_authorization: Literal["answered", "not_answered", "not_asked"]
     topics_covered: list[str]
     topics_declined: list[str]
     facts: list[Fact]
     answered: list[AnsweredMustHave]
     drop_roles: list[DropRole]
     restore_roles: list[RestoreRole]
-    nothing_more_on: list[str]
+    nothing_more_on: list[Label]
     improper_request: bool
     ask_about: str
     reply: str
     open_question: bool
-    must_haves_asked: list[str]
+    must_haves_asked: list[Label]
     ready_to_close: bool
 
 

@@ -3,7 +3,6 @@ depth part lasts, and which roles stay in play."""
 
 import pytest
 
-from app.interview.facts import AUTH_ANSWERED
 from app.interview.state import OPENING_TOPICS, Line
 from app.llm.client import LLMError
 from tests.unit.interview_helpers import asked_all, covers, decision, drops, role_ids
@@ -16,27 +15,6 @@ LONG = "a full answer here"
 def asked_about(text):
     """The lines of the note that name a must-have."""
     return [x for x in text.splitlines() if "Not asked about yet" in x]
-
-
-# --- work authorization (what is stored is tested in test_engine_guards.py) ---
-
-ASKED = "Thanks. Are you authorized to work in the US, and would you need sponsorship?"
-
-
-async def test_a_question_back_or_another_subject_is_no_answer_on_authorization():
-    for last, said in ((ASKED, "What do you mean by sponsorship?"),
-                       ("What did you build?", "A visa application tracker for a law firm."),
-                       (ASKED, "I'd rather talk about the job first.")):  # fmt: skip
-        eng, _ = make([decision()], history=[Line(speaker="interviewer", text=last)])
-        await eng.respond(said)
-        assert eng.state.covered_topics == [], said
-
-
-async def test_an_answer_on_authorization_survives_a_failed_call():
-    eng, _ = make([LLMError("x")], history=[Line(speaker="interviewer", text=ASKED)])
-    await eng.respond("No, I would need sponsorship.")
-    assert eng.state.covered_topics == ["work_authorization"]
-    assert eng.state.facts == {"work_authorization": AUTH_ANSWERED}
 
 
 # --- where they are and the setup they want ---
@@ -152,7 +130,7 @@ async def test_a_must_have_they_cannot_say_more_about_counts_as_asked():
 
 
 async def test_opening_drops_leave_three_roles():
-    eng, _ = make([decision(drop_roles=drops(IDS[:4], "fully remote", True))],
+    eng, _ = make([decision(drop_roles=drops(IDS[:4], "fully remote"))],
                   roles=views(5), embedder=AxisEmbedder(2))
     await eng.respond("I'd need it to be fully remote")
     # The one not ruled out, and the closest of the others.
@@ -161,24 +139,24 @@ async def test_opening_drops_leave_three_roles():
 
 
 async def test_opening_with_few_roles_drops_none():
-    eng, _ = make([decision(drop_roles=drops(IDS[:2], LONG))], roles=views(2))
-    await eng.respond(LONG)
+    eng, _ = make([decision(drop_roles=drops(IDS[:2], "only remote"))], roles=views(2))
+    await eng.respond("only remote")
     assert len(eng.state.roles_in_play) == 2
 
 
 @pytest.mark.parametrize("phase", ["close", "depth"])
 async def test_drops_on_the_last_turns_are_ignored(phase):
     """Reply phases done and close: nothing is asked about a role any more."""
-    eng, _ = make([decision("Thanks for that.", drop_roles=drops(IDS[:2], LONG))], roles=views(3),
-                  state=state_in(phase, 3, depth_answers=9))  # fmt: skip
-    assert (await eng.respond(LONG)).phase in ("close", "done")
+    d = decision("Thanks for that.", drop_roles=drops(IDS[:2], "only remote"))
+    eng, _ = make([d], roles=views(3), state=state_in(phase, 3, depth_answers=9))
+    assert (await eng.respond("only remote")).phase in ("close", "done")
     assert len(eng.state.roles_in_play) == 3
 
 
 @pytest.mark.parametrize("phase", ["narrowing", "depth"])
 async def test_when_no_role_is_left_three_general_questions_then_the_close(phase):
-    words = "I don't want to do any of that"
-    eng, llm = make([decision(drop_roles=drops(IDS[:5], words, True))] + [decision()] * 4,
+    words = "I won't relocate"
+    eng, llm = make([decision(drop_roles=drops(IDS[:5], words, "place"))] + [decision()] * 4,
                     state=state_in(phase), chunk_vecs=[[0.0] * 1024])  # fmt: skip
     assert (await eng.respond(f"I'm a nurse, {words}")).phase == phase
     assert eng.state.roles_in_play == []
@@ -199,9 +177,11 @@ async def test_old_saved_state_still_loads_without_the_new_counts():
 
 
 async def test_roles_the_opening_kept_back_are_named_once_the_work_is_the_subject():
-    first = decision(drop_roles=drops(IDS[:3], "I'm a nurse"), **covers(*OPENING_TOPICS))
-    eng, llm = make([first, decision(), decision()], roles=views(3))
-    await eng.respond("I'm a nurse, and authorized to work here")
+    first = decision(drop_roles=drops(IDS[:3], "only remote"), **covers(*OPENING_TOPICS))
+    asked = "Are you authorized to work in the US, and would you need sponsorship?"
+    eng, llm = make([first, decision(), decision()], roles=views(3),
+                    history=[Line(speaker="interviewer", text=asked)])  # fmt: skip
+    await eng.respond("Yes, and no. And only remote.")
     assert len(eng.state.roles_in_play) == 3
     assert "Seemed to be ruled out" not in note(llm)
     await eng.respond(LONG)
@@ -255,7 +235,8 @@ async def test_a_closing_reply_in_depth_is_the_close(answers, phase):
 
 async def test_a_closing_reply_counts_when_every_must_have_was_asked():
     every = asked_all(0) + asked_all(1)
-    eng, _ = make([decision(CLOSING)], state=state_in("depth", 2, must_haves_asked=every),
+    eng, _ = make([decision(CLOSING)], state=state_in("depth", 2, depth_answers=3,
+                                                        must_haves_asked=every),
                   roles=views(2))  # fmt: skip
     assert (await eng.respond(LONG)).phase == "close"
 

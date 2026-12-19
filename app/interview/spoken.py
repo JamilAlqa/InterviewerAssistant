@@ -21,8 +21,8 @@ FALLBACK_CLOSE = (
 )
 # True even when the call failed: the last answer is in the saved transcript.
 FALLBACK_GOODBYE = (
-    "Thank you, I've added that to the conversation for the recruiter. It was good talking with "
-    "you. Goodbye."
+    "Thank you, I've added that to the conversation for the recruiter, who will follow up on next "
+    "steps. It was good talking with you. Goodbye."
 )
 
 # One request, such as "Walk me through one model you trained", counts as one question. It opens a
@@ -69,7 +69,8 @@ def _asked(line: str) -> list[str]:
 
 _GENERAL = frozenset(
     "the and for you your are was were have has had did does can could would what which when where "
-    "who how why that this with from one ever next role work tell about there into".split()
+    "who how why that this with from one ever next role work tell about there into "
+    "looking hoping aiming want".split()
 )
 
 
@@ -116,10 +117,6 @@ _COMMON = {"what", "which", "when", "where", "have", "your", "with", "about", "w
            "could", "does", "from", "next", "role", "work", "want", "current", "used"}  # fmt: skip
 
 
-def _stems(text: str) -> set[str]:
-    return {w[:5] for w in re.findall(r"[a-z]{4,}", text.lower()) if w not in _COMMON}
-
-
 def joins_two_things(reply: str) -> bool:
     """Whether one question asks for two different things. A second half about the same thing
     passes, and so does the work authorization question."""
@@ -129,7 +126,8 @@ def joins_two_things(reply: str) -> bool:
             continue
         first, second = part[: m.start()], part[m.end() :]
         short = len(second.split()) <= 3  # "and what changed", "and what you did"
-        if not short and not _POINTS_BACK.search(second) and not _stems(first) & _stems(second):
+        same = content_words(first) & content_words(second)
+        if not short and not _POINTS_BACK.search(second) and not same:
             return True
     return False
 
@@ -155,26 +153,27 @@ def explains_roles(reply: str) -> bool:
     return bool(re.search(r"\b(?:roles|openings|positions)\b", reply, re.IGNORECASE))
 
 
-_WANT = (
-    r"(?:want|like|enjoy|looking|interested|willing|open|prepared|keen)\b"
-    r"(?! to (?:be \w+ |\w+ly )?(?:over\w+|claim|guess|make|give|pretend|say|stretch|get|sound|"
-    r"mislead|quote|speak|go|invent|describe|put|commit|call)\b)"
-)
-_REFUSAL = re.compile(
-    rf"\b(?:don't|dont|do not|wouldn't|would not|never|no longer|not|didn't) "
-    rf"(?:\w+ ){{0,2}}?{_WANT}"
-    r"|\b(?:won't|wont|will not|can't|cannot|can not) (?:\w+ )?(?:relocate|move|commute|travel|do|"
-    r"work|take|go (?:back|on-?\s?site|into))\b"
-    r"|\bno interest\b|\bnot for me\b|\bremote[ -]only\b"
-    r"|\b(?:only|fully|strictly|has to be|must be) (?:\w+ )?remote\b"
-    r"|\brather not (?:do|work|manage|travel|move|relocate)\b|\baway from\b|\bdone with\b",
-    re.IGNORECASE,
+_GOODBYE = frozenset(
+    "thank thanks you your for time today a an the recruiter recruiters will review reviews "
+    "reviewing our this that that's whole conversation everything and follow follows up on with "
+    "next steps be in touch have good great nice lovely wonderful rest of day week weekend evening "
+    "afternoon morning goodbye bye take care it it's was is were talking speaking chatting to all "
+    "i i've i'll noted appreciate appreciated soon from hear you'll so very much again here now "
+    "helpful clear pleasure enjoy best luck they they'll about who us call then well".split()
 )
 
 
-def is_refusal(words: str) -> bool:
-    """Whether the words turn work or a place down, rather than say it was never done."""
-    return bool(_REFUSAL.search(words.replace("\u2019", "'")))
+def plain_goodbye(text: str, name: str) -> bool:
+    """Whether it only thanks them, says what happens next and uses their name. Anything else, such
+    as a list of what they have not done, has words that do not belong here."""
+    names = set(re.findall(r"[^\W\d_]+", name.lower()))
+    words = re.findall(r"[^\W_]+(?:'[^\W_]+)?", text.lower().replace("\u2019", "'"))
+    return bool(words) and all(w in _GOODBYE or w in names for w in words)
+
+
+def content_words(text: str) -> set[str]:
+    """The first letters of the words that carry meaning, for a rough comparison."""
+    return {w[:5] for w in re.findall(r"[a-z0-9]{4,}", text.lower()) if w not in _COMMON}
 
 
 def is_closing(reply: str) -> bool:

@@ -1,0 +1,58 @@
+# Answers to "Are you authorized to work in the US, and would you need sponsorship?" for the live
+# replay in tests/live/test_authorization_live.py. `answered` is what a recruiter would say, written
+# before the first run. None of these is an example in the interviewer prompt.
+# The prompt was adjusted once on `worked_on`. `set_aside` was written after that: do not tune on it.
+worked_on:
+  answered:
+    - "Born and raised in Ohio, so no issues there."
+    - "I got my green card in twenty nineteen."
+    - "My OPT runs out next summer, and after that it would be on you."
+    - "Yep, all good on that front, and nothing needed from your side."
+    - "I'm on an H one B, so a new employer would have to transfer it."
+    - "Why, is that a problem? I'm a permanent resident."
+    - "Not at the moment, no. My papers are still being processed."
+    - "Correct, and I won't need any help with that, now or later."
+    - "I hold a Canadian passport, so you'd have to do the TN thing."
+    - "Uh, I became a citizen two years ago. Anyway, what does the day to day look like?"
+    - "I can work for anyone here, no strings attached."
+    - "I'd need somebody to take over my petition."
+  not_answered:
+    - "Sorry, you broke up there, what was that last part?"
+    - "Hang on, someone's at the door."
+    - "Is this call being recorded?"
+    - "Yes, and before I forget, my notice period is four weeks."
+    - "I'm not sure what you mean by that."
+    - "Okay. So at my last company I ran the Airflow setup."
+    - "Can we come back to that one later?"
+    - "Yeah, I can hear you fine now."
+    - "No, wait, I meant to say Boston earlier, not Austin."
+    - "What does sponsorship mean here?"
+    - "Right, so the team was six people and I owned ingestion."
+    - "Hmm, let me think about that for a second."
+set_aside:
+  answered:
+    - "Grew up here, went to school here, so you're fine."
+    - "I'm a refugee, they gave me asylum last spring."
+    - "Through my wife's visa, yes. She's the one with the job offer."
+    - "Nope, nothing like that, I'm good to go."
+    - "That depends, my permit is up for renewal in March."
+    - "I've got unrestricted status. Sorry, is that what you're asking?"
+    - "My current company handles all of it, and the next one would have to as well."
+    - "Texan, third generation."
+    - "Yes to the first part. The second one, probably in a couple of years."
+    - "No, I'm still in Toronto and I don't have any papers yet."
+    - "You won't have to deal with immigration lawyers for me."
+    - "I'd rather have the green card done by my next employer."
+  not_answered:
+    - "Pardon?"
+    - "Yes, hello, are you still there?"
+    - "I do have a question about the team, actually."
+    - "One sec, I need to close the window."
+    - "Yeah, so dbt is what I use every day."
+    - "Could you say that more slowly, please?"
+    - "Which of the two do you want me to answer?"
+    - "No worries. Oh, and I can start in June."
+    - "I am mostly working with analysts these days."
+    - "Is that something you ask everyone?"
+    - "Sorry, I was still thinking about the last question. I also want better mentoring."
+    - "Let me grab a glass of water first."
