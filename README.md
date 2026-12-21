@@ -1,12 +1,75 @@
 # AI Interviewer
 
-A recruiter screen run by an AI. It reads job descriptions into role cards, parses a resume,
-interviews the candidate in text, and then scores the finished transcript against every open role.
-Each claim in a match quotes the resume or the transcript. The AI never rejects anyone: a recruiter
-sees every result.
+A first-round recruiter screen run by an AI, built by a recruiter on a Data & AI hiring team.
 
-What works today is the interview engine (phase 1). There are no screens and no voice yet; the web
-app only answers a health check.
+## Summary
+
+**The problem.** A recruiter's first call with a candidate is mostly the same questions: what do you
+do now, what do you want next, what pay do you expect, have you done X. Then the recruiter has to
+decide which of many open roles the person fits. This project lets a candidate open a link, upload a
+resume, and have that conversation with an AI. The recruiter gets the candidate ranked against
+every open role, and every claim comes with the candidate's own words as evidence.
+
+**How matching works: two layers, on purpose.**
+
+1. *Embeddings steer the conversation.* Job requirements, resume sections and each answer are
+   turned into vectors. After every answer, the interviewer measures how close the candidate is
+   to each role (for each must-have, the closest piece of the candidate's text, averaged by role)
+   and asks about the closest roles next.
+2. *Evidence decides the score.* When the interview ends, a model judges each requirement as
+   met, contradicted or unknown. The code rejects any "met" or "contradicted" that does not quote
+   the resume or transcript word for word. Score = 2 × met − 3 × contradicted + 1 × nice-to-have.
+   The AI never rejects anyone; a recruiter sees every result.
+
+**Why two layers: the embedding evaluation.** I built a labelled set of 60 candidate lines against
+24 requirements from six roles ([evals/embedding_set.yaml](evals/embedding_set.yaml)), including
+lines that only look like a match: denials ("I've never used Airflow") and people who use the words
+without doing the work (a recruiter who hired Terraform engineers).
+
+| Metric | Word-overlap baseline | bge-small (open model) |
+|---|---|---|
+| AUC: matching pair scores above non-matching pair | 0.77 | **0.88** |
+| Closest requirement is right, rephrased lines | 25% | **67%** |
+| AUC: real match vs look-alike | 0.48 | 0.48 |
+
+A real embedding model understands rephrasing ("chased down pods stuck in crash loops" →
+Kubernetes) far better than word overlap. Neither can tell a real match from a look-alike: both are
+at coin-flip level. Embeddings measure what a sentence is *about*, not whether it is *true*. So they
+only steer the conversation, and scoring requires quoted evidence. Rank-based metrics are used
+because each model puts its cosines on its own scale. For example, bge-small rates unrelated text at
+about 0.58.
+
+**Results so far.**
+
+- Seven invented candidates, each played by a second model, were interviewed against six invented
+  roles. For each candidate written to fit a role, that role ranked first in every run, sometimes
+  tied on points.
+- No candidate was credited with a requirement their sheet says they lack, on the requirements the
+  sheets check.
+- An interview plus scoring costs about 1 to 4 cents with Claude Haiku.
+- 1,394 automated tests run offline, with no model calls.
+
+**What is not proven yet.** No real candidate has used it. Amazon Titan embeddings (the production
+choice) have not run yet; the AWS account is waiting on Bedrock access. Some replies take over 10
+seconds, too slow for voice. The evaluation set is small, and I labelled it myself.
+
+**Status.** Phase 1, the text interview engine and scoring, is done. Still to come: candidate and
+recruiter screens, voice (speech-to-text first) and hosting on AWS. Every design decision and its
+trade-off is recorded in [docs/decisions.md](docs/decisions.md).
+
+**Built with** Python 3.13, FastAPI, SQLAlchemy (async), Postgres with pgvector, Alembic, the
+Anthropic SDK (Claude Haiku), Amazon Bedrock (Titan embeddings), fastembed for local evaluation,
+pytest and Docker.
+
+Try the evaluation (offline, free; downloads a 70 MB model once):
+
+```bash
+uv run python -m app.cli eval-embeddings --embedder word bge-small --details
+```
+
+## About this repository
+
+There are no screens and no voice yet; the web app only answers a health check.
 
 - What it should become, and the rules it must keep: [docs/spec.md](docs/spec.md)
 - How it is built, phase by phase: [docs/plan.md](docs/plan.md)
