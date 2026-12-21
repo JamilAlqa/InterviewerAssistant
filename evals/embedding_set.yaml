@@ -1,0 +1,252 @@
+# Labelled set for comparing embedders. Run: uv run python -m app.cli eval-embeddings
+#
+# requirements: the must-haves of the six invented roles in tests/personas/roles, word for word.
+# lines: things a candidate might write or say. Each has a kind:
+#   paraphrase  meets `matches` without the job description's words (the case embeddings are for)
+#   keyword     meets `matches` using the job description's own words (the easy case)
+#   near_miss   uses the words of `about` but does not meet it (a recruiter, a teacher, a seller)
+#   negation    says they have NOT done `about`
+#   unrelated   meets nothing
+# Every line/requirement pair not listed under `matches` counts as "no match".
+# The labels are judgment calls written by the builder; a recruiter should review them.
+
+requirements:
+  # forward_deployed
+  - id: fd.customer
+    text: At least four years of customer-facing engineering work, you have sat with non-technical stakeholders, scoped the work and delivered it yourself
+  - id: fd.python_sql
+    text: Production Python and SQL, written by you every week
+  - id: fd.apis
+    text: Experience connecting third-party systems through REST APIs and cleaning up inconsistent customer data
+  - id: fd.llm
+    text: You have shipped an LLM-based feature (retrieval, a chat assistant or document extraction) that real users used
+  # platform_engineer
+  - id: pe.k8s
+    text: Kubernetes in production, you have operated clusters, handled upgrades and debugged workloads that were failing
+  - id: pe.terraform
+    text: Terraform or a similar tool to manage cloud infrastructure as code
+  - id: pe.cicd
+    text: You have designed or rebuilt CI/CD pipelines for other engineers to use
+  - id: pe.oncall
+    text: On-call experience with real monitoring (Prometheus, Grafana or similar) and incident response
+  # staff_engineer
+  - id: se.architecture
+    text: You have led the architecture of a distributed production system, with teams other than your own depending on it
+  - id: se.llm_eval
+    text: You have built and run an LLM-powered production system (retrieval, generation) with a way to measure answer quality
+  - id: se.backend
+    text: Strong backend engineering in Python, Go or TypeScript, with services you wrote and operated
+  - id: se.direction
+    text: You set direction through design documents and design reviews, and you mentor other senior engineers
+  # data_engineer
+  - id: de.spark
+    text: Spark pipelines at real scale in production, written and owned by you
+  - id: de.airflow
+    text: Airflow (or a comparable orchestrator) running your workflows
+  - id: de.snowflake_dbt
+    text: Snowflake and dbt, you have modeled data that other teams query
+  - id: de.quality
+    text: Data quality work, tests, freshness checks or alerts you put on pipelines
+  # machine_learning_engineer
+  - id: ml.training
+    text: You have trained and evaluated models yourself (PyTorch, scikit-learn or similar) that went on to production
+  - id: ml.serving
+    text: You have deployed and served models in production, with Docker and Kubernetes or a managed service, and tracked them with MLflow or similar
+  - id: ml.features
+    text: Feature work in SQL on a warehouse or database such as Snowflake or Postgres
+  - id: ml.monitoring
+    text: Monitoring of models in production for drift or quality, and a retraining process
+  # analytics_engineering_manager
+  - id: am.people
+    text: You have managed analytics or data engineers directly, hiring, one on ones and performance feedback
+  - id: am.dbt
+    text: dbt modeling at scale, you built or led a project that many people query
+  - id: am.roadmap
+    text: You have run a roadmap and agreed priorities with business stakeholders
+  - id: am.metrics
+    text: You have defined company metrics and handled the arguments about what they mean
+
+lines:
+  # --- paraphrase: one per requirement, avoiding its key words ---
+  - kind: paraphrase
+    text: For five years I sat in client offices with operations managers, worked out what they actually needed, and built it for them myself.
+    matches: [fd.customer]
+  - kind: paraphrase
+    text: Most weeks I write pandas scripts and Postgres queries that run our client reporting in production.
+    matches: [fd.python_sql]
+  - kind: paraphrase
+    text: I hooked our platform up to customers' Salesforce and NetSuite accounts and reconciled the messy records that came back.
+    matches: [fd.apis]
+  - kind: paraphrase
+    text: Shipped a tool that pulls fields out of uploaded invoices with GPT; about 400 customers use it every month.
+    matches: [fd.llm]
+  - kind: paraphrase
+    text: Kept our EKS fleet healthy, ran the version bumps, and chased down pods stuck in crash loops.
+    matches: [pe.k8s]
+  - kind: paraphrase
+    text: Every AWS resource we had was declared in HCL modules and changed only through pull requests.
+    matches: [pe.terraform]
+  - kind: paraphrase
+    text: Rebuilt the build-and-release system that 200 developers use to ship, cutting deploy time from an hour to eight minutes.
+    matches: [pe.cicd]
+  - kind: paraphrase
+    text: Carried the pager one week in four, set up the dashboards and alerts, and led the post-mortems after outages.
+    matches: [pe.oncall]
+  - kind: paraphrase
+    text: Designed the event backbone that a dozen product teams publish to and read from, running across three regions.
+    matches: [se.architecture]
+  - kind: paraphrase
+    text: Ran a question-answering assistant over our internal documents and built the graded test set we used to check whether its answers were right.
+    matches: [se.llm_eval, fd.llm]
+  - kind: paraphrase
+    text: Wrote and operated the Go services that handle our payments traffic.
+    matches: [se.backend]
+  - kind: paraphrase
+    text: I write the technical proposals other teams review before big changes, and I coach several senior people on the team.
+    matches: [se.direction]
+  - kind: paraphrase
+    text: Owned the batch jobs that crunch 4 TB of clickstream a night on a Databricks cluster.
+    matches: [de.spark]
+  - kind: paraphrase
+    text: Our nightly jobs were scheduled as DAGs with retries and dependencies that I set up in Dagster.
+    matches: [de.airflow]
+  - kind: paraphrase
+    text: Built the tested SQL transformation models in our cloud warehouse that finance and marketing analysts query every day.
+    matches: [de.snowflake_dbt, am.dbt]
+  - kind: paraphrase
+    text: Added checks that warn us when a table arrives late or its row count suddenly drops.
+    matches: [de.quality]
+  - kind: paraphrase
+    text: Built a churn classifier with gradient boosting, validated it on held-out months, and it now drives our retention campaigns.
+    matches: [ml.training]
+  - kind: paraphrase
+    text: Put our recommendation model behind an API on SageMaker and logged every experiment and model version.
+    matches: [ml.serving]
+  - kind: paraphrase
+    text: Wrote the queries that turn raw order history in our database into the inputs our models learn from.
+    matches: [ml.features]
+  - kind: paraphrase
+    text: Watched for the model's inputs shifting after launch and set up a monthly job to refit it on fresh data.
+    matches: [ml.monitoring]
+  - kind: paraphrase
+    text: Led a team of six analysts, hired four of them, ran weekly check-ins and wrote their reviews.
+    matches: [am.people]
+  - kind: paraphrase
+    text: Set up and grew the shared transformation layer that every dashboard in the company reads from.
+    matches: [am.dbt, de.snowflake_dbt]
+  - kind: paraphrase
+    text: Each quarter I sat down with sales and finance leaders to agree what my team would build next.
+    matches: [am.roadmap]
+  - kind: paraphrase
+    text: Wrote the official definition of an active customer and settled the disputes between departments over it.
+    matches: [am.metrics]
+
+  # --- keyword: the job description's own words ---
+  - kind: keyword
+    text: Production Python and SQL every week for customer projects.
+    matches: [fd.python_sql]
+  - kind: keyword
+    text: Operated Kubernetes clusters in production and handled the upgrades.
+    matches: [pe.k8s]
+  - kind: keyword
+    text: Managed our cloud infrastructure as code with Terraform.
+    matches: [pe.terraform]
+  - kind: keyword
+    text: Wrote and owned Spark pipelines in production.
+    matches: [de.spark]
+  - kind: keyword
+    text: Ran our workflows in Airflow.
+    matches: [de.airflow]
+  - kind: keyword
+    text: Modeled data in Snowflake and dbt for other teams to query.
+    matches: [de.snowflake_dbt, am.dbt]
+  - kind: keyword
+    text: Trained and evaluated PyTorch models that went to production.
+    matches: [ml.training]
+  - kind: keyword
+    text: Monitored production models for drift and set up retraining.
+    matches: [ml.monitoring]
+  - kind: keyword
+    text: Shipped an LLM-based chat assistant that real users used.
+    matches: [fd.llm]
+  - kind: keyword
+    text: Managed data engineers directly, including hiring and performance feedback.
+    matches: [am.people]
+  - kind: keyword
+    text: Designed CI/CD pipelines for other engineers to use.
+    matches: [pe.cicd]
+  - kind: keyword
+    text: On-call with Prometheus and Grafana, and handled incident response.
+    matches: [pe.oncall]
+
+  # --- near_miss: the requirement's words, not its substance ---
+  - kind: near_miss
+    text: Sold Kubernetes training courses to enterprise customers as an account executive.
+    about: pe.k8s
+  - kind: near_miss
+    text: Recruited platform engineers with Terraform and Kubernetes experience for our clients.
+    about: pe.terraform
+  - kind: near_miss
+    text: Recruited data engineers who know Spark, Airflow and Snowflake.
+    about: de.spark
+  - kind: near_miss
+    text: Taught an introductory Python and SQL course at a community college.
+    about: fd.python_sql
+  - kind: near_miss
+    text: Project-managed the rollout of a vendor's LLM chatbot; the vendor's engineers built it.
+    about: fd.llm
+  - kind: near_miss
+    text: As product manager I wrote the requirements for our data quality alerts; engineers built them.
+    about: de.quality
+  - kind: near_miss
+    text: Customer support agent answering questions about our REST API for four years.
+    about: fd.apis
+  - kind: near_miss
+    text: Spark plug and ignition specialist at an auto repair shop.
+    about: de.spark
+  - kind: near_miss
+    text: Ran a retail store's roadmap of seasonal promotions with the regional managers.
+    about: am.roadmap
+  - kind: near_miss
+    text: Interested in machine learning; finished an online course on model monitoring.
+    about: ml.monitoring
+
+  # --- negation: says they have not done it ---
+  - kind: negation
+    text: I've never used Airflow; at my company a cron server ran everything.
+    about: de.airflow
+  - kind: negation
+    text: I haven't worked with Kubernetes; all of our services ran on plain virtual machines.
+    about: pe.k8s
+  - kind: negation
+    text: No production LLM work yet, only small experiments on my laptop.
+    about: fd.llm
+  - kind: negation
+    text: I have not managed anyone directly; I was an individual contributor throughout.
+    about: am.people
+  - kind: negation
+    text: Never been on call; another team handled incidents and monitoring.
+    about: pe.oncall
+  - kind: negation
+    text: I have not deployed a model to production; my models stayed in notebooks.
+    about: ml.serving
+  - kind: negation
+    text: Haven't used dbt or Snowflake; our data lived in spreadsheets.
+    about: de.snowflake_dbt
+  - kind: negation
+    text: I've not written Terraform; another team clicked our infrastructure together in the console.
+    about: pe.terraform
+
+  # --- unrelated ---
+  - kind: unrelated
+    text: Ran a restaurant kitchen with a staff of twelve.
+  - kind: unrelated
+    text: Taught high school chemistry for six years.
+  - kind: unrelated
+    text: Coached a youth soccer team on weekends.
+  - kind: unrelated
+    text: Planned weddings and corporate events across three states.
+  - kind: unrelated
+    text: Drove for a delivery company and trained new drivers.
+  - kind: unrelated
+    text: Managed accounts payable for a regional hospital.

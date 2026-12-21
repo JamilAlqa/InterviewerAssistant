@@ -20,7 +20,16 @@ def main(argv: list[str] | None = None) -> int:
                      help="stop when the dollars logged in the ledger reach this")  # fmt: skip
     sim.add_argument("--player-model", default=None,
                      help="model for the candidate (default: the interview model)")  # fmt: skip
+    ev = sub.add_parser(
+        "eval-embeddings", help="compare embedders on the labelled set in evals/embedding_set.yaml"
+    )
+    ev.add_argument("--embedder", nargs="+", default=["word"],
+                    choices=["word", "bge-small", "bge-large", "titan"],
+                    help="one or more; bge-* run locally; titan calls Amazon")  # fmt: skip
+    ev.add_argument("--details", action="store_true", help="list the lines each one got wrong")
     args = parser.parse_args(argv)
+    if args.command == "eval-embeddings":
+        return asyncio.run(_eval_embeddings(args.embedder, details=args.details))
     if args.all == bool(args.persona):
         parser.error("give a persona name, or --all")
     slugs = all_slugs() if args.all else [args.persona]
@@ -32,6 +41,25 @@ def main(argv: list[str] | None = None) -> int:
     except (SimulationRefused, BudgetExhausted, LookupError) as err:
         print(f"error: {err}", file=sys.stderr)
         return 2
+    return 0
+
+
+async def _eval_embeddings(kinds: list[str], *, details: bool) -> int:
+    from app.evals.embedding_eval import format_details, format_reports, run_eval, save_report
+    from app.evals.local import LOCAL_MODELS, LocalEmbedder
+    from app.simulate.embed import build_embedder
+
+    reports = []
+    for kind in kinds:
+        embedder = LocalEmbedder(LOCAL_MODELS[kind]) if kind in LOCAL_MODELS else (
+            build_embedder(kind)[0])  # fmt: skip
+        report = await run_eval(embedder, kind)
+        save_report(report)
+        reports.append(report)
+    print(format_reports(reports))
+    if details:
+        for report in reports:
+            print(format_details(report))
     return 0
 
 
