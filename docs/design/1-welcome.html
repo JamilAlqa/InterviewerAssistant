@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Welcome · Mockup</title>
+<script src="theme.js"></script>
+<link rel="stylesheet" href="base.css">
+<style>
+  .hero-orb {
+    width: 120px; height: 120px; border-radius: 50%; margin-bottom: var(--s4);
+    background: radial-gradient(circle at 35% 30%, var(--orb-b), var(--orb-a) 70%);
+    box-shadow: 0 20px 60px -10px color-mix(in srgb, var(--orb-a) 55%, transparent);
+    animation: breathe 5s var(--ease) infinite;
+  }
+  @keyframes breathe { 50% { transform: scale(1.05); } }
+  h1.big { font-size: var(--text-3xl); }
+  .facts { display: flex; gap: var(--s8); justify-content: center; margin-top: var(--s2); }
+  .fact { display: flex; flex-direction: column; gap: 2px; }
+  .fact strong { font-size: var(--text-lg); }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <a class="mark" href="index.html"><span class="mark-dot"></span>Screening</a>
+  <div class="steps" aria-label="Step 1 of 4"><span class="on"></span><span></span><span></span><span></span></div>
+  <button class="icon-btn" data-theme-toggle></button>
+</header>
+<main>
+  <div class="column center">
+    <div class="hero-orb" aria-hidden="true"></div>
+    <h1 class="big">Let's talk about your work</h1>
+    <p class="muted" style="font-size: var(--text-lg); max-width: 520px">
+      A short conversation with an AI interviewer, like a first call with a recruiter.
+      At the end you'll see which open roles fit you best.
+    </p>
+    <div class="facts">
+      <div class="fact"><strong>15–20 min</strong><span class="muted small">Speak or type</span></div>
+      <div class="fact"><strong>1 upload</strong><span class="muted small">Your resume</span></div>
+      <div class="fact"><strong>A person reviews</strong><span class="muted small">Every conversation</span></div>
+    </div>
+    <a class="btn btn-primary btn-lg" href="2-resume.html" style="margin-top: var(--s4)">Get started</a>
+  </div>
+</main>
+<div class="foot">No account or password needed.</div>
+</body>
+</html>

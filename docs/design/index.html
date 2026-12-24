@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockups · Candidate screens</title>
+<script src="theme.js"></script>
+<link rel="stylesheet" href="base.css">
+<style>
+  .grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: var(--s4); }
+  .screen-link { display: flex; flex-direction: column; gap: var(--s2); padding: var(--s5); text-decoration: none; color: var(--text); }
+  .screen-link:hover { border-color: var(--accent); }
+  .num { font-size: var(--text-xs); color: var(--accent); font-weight: var(--weight-semibold); }
+  .swatches { display: grid; grid-template-columns: repeat(6, 1fr); gap: var(--s3); }
+  .sw { border-radius: var(--radius); border: 1px solid var(--border); height: 64px; }
+  .sw-label { font-size: var(--text-xs); color: var(--muted); margin-top: var(--s1); }
+  .type-row { display: flex; align-items: baseline; gap: var(--s6); border-bottom: 1px solid var(--border); padding: var(--s3) 0; }
+  .type-row span:first-child { width: 80px; font-size: var(--text-xs); color: var(--muted); }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <a class="mark" href="index.html"><span class="mark-dot"></span>Mockups</a>
+  <button class="icon-btn" data-theme-toggle></button>
+</header>
+<main>
+  <div class="column wide">
+    <div>
+      <h1>Candidate screens</h1>
+      <p class="muted">Phase 1b mockups. Click through in order, or open any screen. Sample text is invented.</p>
+    </div>
+
+    <div class="grid">
+      <a class="card screen-link" href="1-welcome.html"><span class="num">01</span><h3>Welcome</h3><span class="muted small">Open the link</span></a>
+      <a class="card screen-link" href="2-resume.html"><span class="num">02</span><h3>Resume</h3><span class="muted small">One upload</span></a>
+      <a class="card screen-link" href="3-ready.html"><span class="num">03</span><h3>Ready</h3><span class="muted small">Consent and mic check</span></a>
+      <a class="card screen-link" href="4-interview.html"><span class="num">04</span><h3>Interview</h3><span class="muted small">Voice, with captions</span></a>
+      <a class="card screen-link" href="5-result.html"><span class="num">05</span><h3>Result</h3><span class="muted small">Matches and next steps</span></a>
+    </div>
+
+    <div class="card">
+      <h2>Tokens</h2>
+      <p class="muted small" style="margin-bottom: var(--s5)">From tokens.css. Toggle the theme to see the dark values.</p>
+      <div class="swatches">
+        <div><div class="sw" style="background:var(--bg)"></div><div class="sw-label">bg</div></div>
+        <div><div class="sw" style="background:var(--surface)"></div><div class="sw-label">surface</div></div>
+        <div><div class="sw" style="background:var(--text)"></div><div class="sw-label">text</div></div>
+        <div><div class="sw" style="background:var(--muted)"></div><div class="sw-label">muted</div></div>
+        <div><div class="sw" style="background:var(--accent)"></div><div class="sw-label">accent</div></div>
+        <div><div class="sw" style="background:var(--success)"></div><div class="sw-label">success</div></div>
+      </div>
+      <div style="margin-top: var(--s6)">
+        <div class="type-row"><span>3xl · 48</span><span style="font-size:var(--text-3xl);font-weight:600;letter-spacing:-0.02em">Let's talk</span></div>
+        <div class="type-row"><span>2xl · 32</span><span style="font-size:var(--text-2xl);font-weight:600">Your best match</span></div>
+        <div class="type-row"><span>lg · 18</span><span style="font-size:var(--text-lg)">A short conversation about your work</span></div>
+        <div class="type-row"><span>md · 16</span><span>Body text for explanations and captions.</span></div>
+        <div class="type-row"><span>sm · 14</span><span class="small muted">Secondary notes and hints.</span></div>
+      </div>
+      <div style="display:flex; gap: var(--s3); margin-top: var(--s6); align-items:center">
+        <a class="btn btn-primary" href="#">Primary</a>
+        <a class="btn btn-quiet" href="#">Quiet</a>
+        <span class="chip">Chip</span>
+        <span class="chip ok">Done</span>
+      </div>
+    </div>
+  </div>
+</main>
+</body>
+</html>

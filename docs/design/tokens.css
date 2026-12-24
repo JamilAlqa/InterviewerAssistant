@@ -1,0 +1,73 @@
+/* Design tokens for the candidate site. Phase 2 maps these into the Tailwind theme. */
+:root {
+  /* Color: light */
+  --bg: #fafaf9;
+  --surface: #ffffff;
+  --surface-2: #f4f4f2;
+  --text: #18181b;
+  --muted: #5b5b66;
+  --border: #e6e6e3;
+  --accent: #5b4cdb;
+  --accent-hover: #4a3cc4;
+  --accent-soft: #eeebfc;
+  --accent-contrast: #ffffff;
+  --success: #17804a;
+  --success-soft: #e5f4ec;
+  --focus: #5b4cdb;
+  --orb-a: #7c6cf2;
+  --orb-b: #b8a9ff;
+
+  /* Type */
+  --font: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --text-xs: 0.75rem;   /* 12 */
+  --text-sm: 0.875rem;  /* 14 */
+  --text-md: 1rem;      /* 16 */
+  --text-lg: 1.125rem;  /* 18 */
+  --text-xl: 1.5rem;    /* 24 */
+  --text-2xl: 2rem;     /* 32 */
+  --text-3xl: 3rem;     /* 48 */
+  --leading: 1.55;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+
+  /* Space (4 px steps) */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px;
+  --s6: 24px; --s8: 32px; --s10: 40px; --s12: 48px; --s16: 64px; --s20: 80px;
+
+  /* Shape and depth */
+  --radius-sm: 8px;
+  --radius: 14px;
+  --radius-lg: 22px;
+  --radius-full: 999px;
+  --shadow: 0 1px 2px rgb(24 24 27 / 0.04), 0 8px 24px rgb(24 24 27 / 0.06);
+
+  /* Motion */
+  --fast: 120ms;
+  --normal: 220ms;
+  --slow: 600ms;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+
+  /* Layout */
+  --content: 640px;
+  --content-wide: 880px;
+}
+
+[data-theme="dark"] {
+  --bg: #0f0f12;
+  --surface: #17171c;
+  --surface-2: #1e1e25;
+  --text: #f1f1f3;
+  --muted: #a3a3ae;
+  --border: #2a2a33;
+  --accent: #9d90ff;
+  --accent-hover: #b1a6ff;
+  --accent-soft: #25213f;
+  --accent-contrast: #12101f;
+  --success: #4fd08b;
+  --success-soft: #16291f;
+  --focus: #b1a6ff;
+  --orb-a: #8577ff;
+  --orb-b: #3f3592;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px rgb(0 0 0 / 0.35);
+}

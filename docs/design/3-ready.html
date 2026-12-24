@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ready · Mockup</title>
+<script src="theme.js"></script>
+<link rel="stylesheet" href="base.css">
+<style>
+  .points { display: flex; flex-direction: column; gap: var(--s4); margin: 0; padding: 0; list-style: none; }
+  .points li { display: flex; gap: var(--s4); align-items: flex-start; }
+  .dot { flex: none; width: 32px; height: 32px; border-radius: 10px; background: var(--accent-soft); color: var(--accent);
+    display: flex; align-items: center; justify-content: center; font-size: var(--text-sm); font-weight: 600; }
+  .mic { display: flex; align-items: center; gap: var(--s5); }
+  .meter { flex: 1; display: flex; gap: 4px; align-items: center; height: 28px; }
+  .meter span { flex: 1; height: 6px; border-radius: 3px; background: var(--border); transition: height var(--fast), background var(--fast); }
+  .meter.live span.on { background: var(--success); }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <a class="mark" href="index.html"><span class="mark-dot"></span>Screening</a>
+  <div class="steps" aria-label="Step 3 of 4"><span class="on"></span><span class="on"></span><span class="on"></span><span></span></div>
+  <button class="icon-btn" data-theme-toggle></button>
+</header>
+<main>
+  <div class="column">
+    <div>
+      <h1>Before we start</h1>
+      <p class="muted">Three things to know, then a quick sound check.</p>
+    </div>
+
+    <ul class="points">
+      <li><span class="dot">AI</span><div><strong>You'll be talking with an AI interviewer.</strong><br><span class="muted">It asks about your work and what you want next. It doesn't make decisions.</span></div></li>
+      <li><span class="dot">Aa</span><div><strong>The conversation is transcribed and saved.</strong><br><span class="muted">Audio is deleted after 30 days. You can ask for everything to be deleted.</span></div></li>
+      <li><span class="dot">✓</span><div><strong>A recruiter reviews every conversation.</strong><br><span class="muted">A person reads what you said before anything happens next.</span></div></li>
+    </ul>
+
+    <div class="card mic">
+      <button class="icon-btn" id="micbtn" type="button" aria-label="Test microphone">🎙</button>
+      <div style="flex:1">
+        <strong id="mictext">Check your microphone</strong>
+        <div class="meter" id="meter" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+          <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+        </div>
+      </div>
+      <span class="chip ok" id="micok" hidden>✓ Sounds good</span>
+    </div>
+
+    <div style="display:flex; justify-content: space-between; align-items:center">
+      <a class="muted small" href="2-resume.html">Back</a>
+      <div style="display:flex; gap: var(--s3); align-items:center">
+        <a class="btn btn-quiet" href="4-interview.html?mode=type">I'd rather type</a>
+        <a class="btn btn-primary btn-lg" href="4-interview.html">Start conversation</a>
+      </div>
+    </div>
+    <p class="muted small" style="text-align:right">By starting, you agree to the points above.</p>
+  </div>
+</main>
+<script>
+  // Mockup only: a fake level meter instead of the real microphone.
+  const meter = document.getElementById("meter"), bars = [...meter.children];
+  document.getElementById("micbtn").addEventListener("click", () => {
+    meter.classList.add("live");
+    document.getElementById("mictext").textContent = "Say a few words…";
+    let n = 0;
+    const t = setInterval(() => {
+      const level = 4 + Math.round(Math.random() * 10);
+      bars.forEach((b, i) => { b.classList.toggle("on", i < level); b.style.height = i < level ? (8 + Math.random() * 16) + "px" : "6px"; });
+      if (++n > 14) {
+        clearInterval(t);
+        document.getElementById("mictext").textContent = "Microphone is working";
+        document.getElementById("micok").hidden = false;
+      }
+    }, 120);
+  });
+</script>
+</body>
+</html>

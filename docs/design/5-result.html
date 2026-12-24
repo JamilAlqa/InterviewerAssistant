@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Result · Mockup</title>
+<script src="theme.js"></script>
+<link rel="stylesheet" href="base.css">
+<style>
+  .summary { display: flex; gap: var(--s6); align-items: flex-start; }
+  .avatar { flex: none; width: 56px; height: 56px; border-radius: 50%; background: var(--accent-soft); color: var(--accent);
+    display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: var(--text-lg); }
+  .tags { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s3); }
+  .tag { font-size: var(--text-xs); padding: var(--s1) var(--s3); border-radius: var(--radius-full); background: var(--surface-2); color: var(--muted); }
+  .matches { display: flex; flex-direction: column; gap: var(--s3); }
+  .match { display: flex; gap: var(--s5); align-items: flex-start; padding: var(--s6); }
+  .rank { flex: none; width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: center; font-size: var(--text-sm); font-weight: 600; color: var(--muted); }
+  .match.top { border-color: var(--accent); }
+  .match.top .rank { background: var(--accent); color: var(--accent-contrast); border-color: var(--accent); }
+  .match-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--s1); }
+  .match-head { display: flex; gap: var(--s3); align-items: center; flex-wrap: wrap; }
+  .next { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s4); }
+  .next .card { padding: var(--s5); }
+  .next .n { font-size: var(--text-xs); color: var(--accent); font-weight: 600; }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <a class="mark" href="index.html"><span class="mark-dot"></span>Screening</a>
+  <div class="steps" aria-label="Step 4 of 4"><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span></div>
+  <button class="icon-btn" data-theme-toggle></button>
+</header>
+<main>
+  <div class="column wide">
+    <div>
+      <span class="chip ok">✓ Conversation complete</span>
+      <h1 style="margin-top: var(--s3)">Thanks, Alex. Here's what we heard.</h1>
+    </div>
+
+    <div class="card summary">
+      <span class="avatar" aria-hidden="true">AR</span>
+      <div>
+        <p>Eight years in data engineering, the last three leading a data platform team. Strongest in Airflow, dbt and Snowflake, with hands-on work on data quality. Looking for a senior or lead role, remote or hybrid near Chicago.</p>
+        <div class="tags"><span class="tag">Airflow</span><span class="tag">dbt</span><span class="tag">Snowflake</span><span class="tag">Data quality</span><span class="tag">Team lead</span></div>
+      </div>
+    </div>
+
+    <div>
+      <h2 style="margin-bottom: var(--s4)">Your best matches</h2>
+      <div class="matches">
+        <div class="card match top">
+          <span class="rank">1</span>
+          <div class="match-body">
+            <div class="match-head"><h3>Senior Data Platform Engineer</h3><span class="chip">Strong fit</span></div>
+            <span class="muted small">Enterprise software company · Remote, US</span>
+            <p>You described running Airflow and dbt pipelines in production and owning data quality, which are the core of this role.</p>
+          </div>
+        </div>
+        <div class="card match">
+          <span class="rank">2</span>
+          <div class="match-body">
+            <div class="match-head"><h3>Analytics Engineering Manager</h3></div>
+            <span class="muted small">Financial services firm · Hybrid, Chicago</span>
+            <p>Your team lead experience fits. The recruiter would ask more about managing analysts.</p>
+          </div>
+        </div>
+        <div class="card match">
+          <span class="rank">3</span>
+          <div class="match-body">
+            <div class="match-head"><h3>Data Engineer</h3></div>
+            <span class="muted small">Healthcare technology company · Remote, US</span>
+            <p>A close match on skills, at a slightly earlier career level than yours.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <h2 style="margin-bottom: var(--s4)">What happens next</h2>
+      <div class="next">
+        <div class="card"><span class="n">01</span><h3>A recruiter reads it</h3><p class="muted small">Usually within two working days.</p></div>
+        <div class="card"><span class="n">02</span><h3>A short call</h3><p class="muted small">If there's a fit, you'll get an email to book a call.</p></div>
+        <div class="card"><span class="n">03</span><h3>Come back any time</h3><p class="muted small">We've emailed you a link to this page.</p></div>
+      </div>
+    </div>
+
+    <p class="muted small">Something wrong in the summary? <a href="#">Tell us</a>. You can also <a href="#">delete your data</a>.</p>
+  </div>
+</main>
+</body>
+</html>
