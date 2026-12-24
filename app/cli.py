@@ -14,8 +14,9 @@ def main(argv: list[str] | None = None) -> int:
     sim = sub.add_parser("simulate", help="interview a simulated candidate and score the result")
     sim.add_argument("persona", nargs="?", help="a sheet name in tests/personas, such as injector")
     sim.add_argument("--all", action="store_true", help="run every persona, one after another")
-    sim.add_argument("--embedder", choices=["word", "titan"], default="word",
-                     help="word: offline and deterministic (default); titan: Amazon")  # fmt: skip
+    sim.add_argument("--embedder", choices=["bge-large", "word", "titan"], default="bge-large",
+                     help="bge-large: runs locally (default); word: crude offline stand-in; "
+                          "titan: Amazon")  # fmt: skip
     sim.add_argument("--budget", type=float, default=DEFAULT_BUDGET,
                      help="stop when the dollars logged in the ledger reach this")  # fmt: skip
     sim.add_argument("--player-model", default=None,
@@ -45,8 +46,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 async def _eval_embeddings(kinds: list[str], *, details: bool) -> int:
+    from app.embeddings.local import LOCAL_MODELS, LocalEmbedder
     from app.evals.embedding_eval import format_details, format_reports, run_eval, save_report
-    from app.evals.local import LOCAL_MODELS, LocalEmbedder
     from app.simulate.embed import build_embedder
 
     reports = []

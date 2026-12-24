@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     interview_model: str = "claude-haiku-5-5"
     scoring_model: str = "claude-haiku-5-5"
     ingest_model: str = "claude-haiku-5-5"
-    embed_model: str = "amazon.titan-embed-text-v2:0"
+    embed_model: str = "BAAI/bge-large-en-v1.5"  # runs locally; Titan: amazon.titan-embed-text-v2:0
     aws_region: str = "us-east-1"
 
 

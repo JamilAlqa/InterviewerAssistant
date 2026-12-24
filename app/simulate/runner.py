@@ -472,7 +472,7 @@ def _record(out_dir: Path, what: str, usd: float) -> None:
 async def simulate(
     slugs: list[str],
     *,
-    embedder_kind: str = "word",
+    embedder_kind: str = "bge-large",
     out_dir: Path = OUT_DIR,
     budget: float = DEFAULT_BUDGET,
     player_model: str | None = None,

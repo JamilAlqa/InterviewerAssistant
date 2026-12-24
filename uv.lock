@@ -13,6 +13,7 @@ dependencies = [
     { name = "boto3", extra = ["crt"] },
     { name = "cryptography" },
     { name = "fastapi" },
+    { name = "fastembed" },
     { name = "pgvector" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
@@ -26,7 +27,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "fastembed" },
     { name = "httpx" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -41,6 +41,7 @@ requires-dist = [
     { name = "boto3", extras = ["crt"], specifier = ">=1.45.3" },
     { name = "cryptography", specifier = ">=51.0.1" },
     { name = "fastapi", specifier = ">=0.168.3" },
+    { name = "fastembed", specifier = ">=0.7" },
     { name = "pgvector", specifier = ">=0.5.1" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pydantic-settings", specifier = ">=2.16.4" },
@@ -54,7 +55,6 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "fastembed", specifier = ">=0.7" },
     { name = "httpx", specifier = ">=0.29.0" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-asyncio", specifier = ">=1.5.0" },

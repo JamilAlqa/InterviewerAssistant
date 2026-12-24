@@ -7,6 +7,8 @@ import boto3
 from app.config import get_settings
 from app.embeddings.base import EMBEDDING_DIM, EmbeddingError, check_texts
 
+TITAN_MODEL = "amazon.titan-embed-text-v2:0"
+
 
 class TitanEmbedder:
     """Amazon Titan Text Embeddings V2 on Bedrock: normalized, 1,024 dimensions."""
@@ -21,7 +23,7 @@ class TitanEmbedder:
         settings = get_settings()
         self._client = client
         self._region = settings.aws_region
-        self._model_id = model_id or settings.embed_model
+        self._model_id = model_id or TITAN_MODEL
         self._concurrency = concurrency
 
     def _get_client(self) -> Any:

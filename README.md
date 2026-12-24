@@ -26,18 +26,24 @@ every open role, and every claim comes with the candidate's own words as evidenc
 lines that only look like a match: denials ("I've never used Airflow") and people who use the words
 without doing the work (a recruiter who hired Terraform engineers).
 
-| Metric | Word-overlap baseline | bge-small (open model) |
-|---|---|---|
-| AUC: matching pair scores above non-matching pair | 0.77 | **0.88** |
-| Closest requirement is right, rephrased lines | 25% | **67%** |
-| AUC: real match vs look-alike | 0.48 | 0.48 |
+| Metric | Word-overlap baseline | bge-small | bge-large (used by the app) |
+|---|---|---|---|
+| AUC: matching pair scores above non-matching pair | 0.77 | 0.88 | **0.94** |
+| Closest requirement is right, rephrased lines | 25% | 67% | **79%** |
+| AUC: real match vs look-alike | 0.48 | 0.48 | 0.54 |
+| Look-alikes that fool it | 67% | 72% | 78% |
 
 A real embedding model understands rephrasing ("chased down pods stuck in crash loops" →
-Kubernetes) far better than word overlap. Neither can tell a real match from a look-alike: both are
-at coin-flip level. Embeddings measure what a sentence is *about*, not whether it is *true*. So they
+Kubernetes) far better than word overlap, and the larger model better still. None can tell a real
+match from a look-alike: all are near coin-flip level, and the larger model is fooled slightly more
+often, since it is better at recognising the topic. Embeddings measure what a sentence is *about*, not whether it is *true*. So they
 only steer the conversation, and scoring requires quoted evidence. Rank-based metrics are used
 because each model puts its cosines on its own scale. For example, bge-small rates unrelated text at
-about 0.58.
+about 0.58 and bge-large at about 0.52.
+
+The app uses **bge-large**: an open model that runs inside the app, about 28 ms per answer on a
+laptop, with 1,024 numbers per text. Amazon Titan was the first choice, but Bedrock access was
+declined for this new AWS account; Titan stays available as a setting.
 
 **Results so far.**
 
@@ -49,8 +55,8 @@ about 0.58.
 - An interview plus scoring costs about 1 to 4 cents with Claude Haiku.
 - 1,394 automated tests run offline, with no model calls.
 
-**What is not proven yet.** No real candidate has used it. Amazon Titan embeddings (the production
-choice) have not run yet; the AWS account is waiting on Bedrock access. Some replies take over 10
+**What is not proven yet.** No real candidate has used it. The simulated interviews above were run with
+the word-overlap baseline, before bge-large became the default, and have not been rerun with it. Some replies take over 10
 seconds, too slow for voice. The evaluation set is small, and I labelled it myself.
 
 **Status.** Phase 1, the text interview engine and scoring, is done. Still to come: candidate and
@@ -58,13 +64,13 @@ recruiter screens, voice (speech-to-text first) and hosting on AWS. Every design
 trade-off is recorded in [docs/decisions.md](docs/decisions.md).
 
 **Built with** Python 3.13, FastAPI, SQLAlchemy (async), Postgres with pgvector, Alembic, the
-Anthropic SDK (Claude Haiku), Amazon Bedrock (Titan embeddings), fastembed for local evaluation,
+Anthropic SDK (Claude Haiku), bge-large embeddings through fastembed (Amazon Titan optional),
 pytest and Docker.
 
-Try the evaluation (offline, free; downloads a 70 MB model once):
+Try the evaluation (offline, free; downloads the models once, about 1.3 GB):
 
 ```bash
-uv run python -m app.cli eval-embeddings --embedder word bge-small --details
+uv run python -m app.cli eval-embeddings --embedder word bge-small bge-large --details
 ```
 
 ## About this repository
@@ -113,7 +119,7 @@ Live tests call paid services and are skipped by default. All of them together c
 
 ```bash
 uv run pytest -m live tests/live/test_llm_live.py    # one file, less than a cent
-uv run pytest -m live                                # all; the Titan test also needs AWS access
+uv run pytest -m live                                # all; the Titan test also needs Bedrock access
 ```
 
 ## Simulated interviews
